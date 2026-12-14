@@ -28,11 +28,52 @@ musifind/             (this repository)
 * Speed on a 4-core CPU: separation runs at about 4.7x real time (a 3-minute song takes about
   11 minutes). A CUDA GPU is used automatically if present.
 
-## Setup
+## Windows (PowerShell)
+
+Tested layout: Windows 10/11, PowerShell, optional NVIDIA GPU. The two scripts in `scripts\`
+do all of the setup and start-up steps below for you.
+
+1. Install the tools (one time). Open PowerShell and run:
+   ```powershell
+   winget install Python.Python.3.12
+   winget install OpenJS.NodeJS.LTS
+   winget install Git.Git
+   winget install Gyan.FFmpeg
+   ```
+   If you have an NVIDIA graphics card, also install or update its driver from nvidia.com
+   (or the NVIDIA app). Then **close PowerShell and open a new window** so the new tools are found.
+2. Get the code:
+   ```powershell
+   cd $HOME\Documents
+   git clone https://github.com/HaywireName/musifind.git
+   cd musifind
+   ```
+3. Set everything up (takes 10 to 20 minutes, downloads a few GB of Python packages):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
+   ```
+   It finds an NVIDIA GPU automatically (`nvidia-smi`) and then installs the CUDA build of
+   PyTorch **before** anything else, so the GPU is actually used. Near the end it prints
+   `CUDA available: True` when the GPU will be used. Force a mode with `-Gpu` or `-Cpu`.
+4. Start MusiFind:
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1
+   ```
+   Your browser opens http://127.0.0.1:8000. Leave the PowerShell window open while you use
+   it, and press Ctrl+C there to stop. The first song downloads about 900 MB of model files
+   into `models\`; later runs reuse them.
+
+Doing it by hand instead: the steps are the same as the Linux ones below, with
+`py -3.12 -m venv .venv`, `.venv\Scripts\Activate.ps1`, the CUDA PyTorch install first on
+NVIDIA machines (`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`),
+`audio-separator[gpu]` instead of `[cpu]`, and environment variables set with
+`$env:MUSIFIND_PIPELINE_PATH = "..\packages"` and `$env:MUSIFIND_FRONTEND_DIST = "..\frontend\dist"`.
+
+## Setup (macOS / Linux)
 
 Install the system tools first. On macOS with Homebrew: `brew install python@3.12 node ffmpeg`.
 On Ubuntu/Debian: `sudo apt install python3.12 python3.12-venv nodejs npm ffmpeg` (use Node 20+).
-On Windows, use WSL (Ubuntu) and follow the Linux steps.
+On Windows, follow **Windows (PowerShell)** below instead.
 
 ```bash
 # 0. Get the code

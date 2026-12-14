@@ -60,7 +60,16 @@ def upload_dir(upload_id: str) -> Path:
 def _write_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(path.suffix + f".{os.getpid()}.{threading.get_ident()}.tmp")
     tmp.write_text(json.dumps(data, indent=1))
-    os.replace(tmp, path)
+    # On Windows, os.replace fails with PermissionError while another thread has the
+    # target open for reading. Retry briefly instead of failing the job.
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(0.05)
 
 
 def _read_json(path: Path) -> dict:

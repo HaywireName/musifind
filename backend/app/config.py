@@ -32,7 +32,9 @@ class Settings:
     )
     # Where the separation / transcription packages live if they are not pip-installed.
     pipeline_paths: tuple[str, ...] = field(
-        default_factory=lambda: tuple(p for p in os.environ.get("MUSIFIND_PIPELINE_PATH", "").split(os.pathsep) if p)
+        default_factory=lambda: tuple(
+            str(Path(p).resolve()) for p in os.environ.get("MUSIFIND_PIPELINE_PATH", "").split(os.pathsep) if p
+        )
     )
     # Directory with the built frontend to serve (optional).
     frontend_dist: str = field(default_factory=lambda: os.environ.get("MUSIFIND_FRONTEND_DIST", ""))
