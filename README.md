@@ -65,7 +65,7 @@ do all of the setup and start-up steps below for you.
 
 Doing it by hand instead: the steps are the same as the Linux ones below, with
 `py -3.12 -m venv .venv`, `.venv\Scripts\Activate.ps1`, the CUDA PyTorch install first on
-NVIDIA machines (`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128`),
+NVIDIA machines (`pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu132`),
 `audio-separator[gpu]` instead of `[cpu]`, and environment variables set with
 `$env:MUSIFIND_PIPELINE_PATH = "..\packages"` and `$env:MUSIFIND_FRONTEND_DIST = "..\frontend\dist"`.
 

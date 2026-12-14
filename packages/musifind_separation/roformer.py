@@ -30,7 +30,17 @@ def _get_separator():
         if _sep is None:
             from audio_separator.separator import Separator
             Path(MODEL_DIR).mkdir(parents=True, exist_ok=True)
-            s = Separator(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_format="WAV")
+            from . import device as D
+            prec = D.precision()
+            dev = D.device()
+            s = Separator(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_format="WAV",
+                          use_autocast=prec == "autocast", use_native_fp16=prec == "fp16",
+                          use_torch_compile=D.torch_compile())
+            if dev == "cpu" and s.torch_device.type != "cpu":
+                # MUSIFIND_DEVICE=cpu: audio-separator picks the GPU on its own; honour the override.
+                import torch
+                s.torch_device = torch.device("cpu")
+                s.onnx_execution_provider = ["CPUExecutionProvider"]
             s.load_model(MODEL_FILE)
             _install_progress_hook()
             _sep = s
@@ -77,5 +87,23 @@ def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = 
     return stems
 
 
+def describe() -> dict:
+    """Device and precision audio-separator actually resolved for the loaded model."""
+    sep = _get_separator()
+    m = sep.model_instance
+    return {"device": getattr(getattr(m, "torch_device", sep.torch_device), "type", str(sep.torch_device)),
+            "precision": getattr(m, "effective_precision", None) or getattr(sep, "effective_precision", None),
+            "torch_compile": bool(getattr(m, "effective_torch_compile", False))}
+
+
 def preload():
     _get_separator()
+
+
+def reset():
+    """Drop the loaded model so the next call reloads it with the current settings (benchmark use)."""
+    global _sep
+    with _lock:
+        _sep = None
+    from . import device as D
+    D.empty_cache()

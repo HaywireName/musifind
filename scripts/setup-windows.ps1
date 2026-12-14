@@ -41,8 +41,16 @@ Run $Py @("-m", "pip", "install", "--upgrade", "pip")
 
 Step "Installing PyTorch"
 if ($Gpu) {
-    # CUDA 12.8 build: works with any recent NVIDIA driver (RTX 20xx through 50xx).
-    Run $Py @("-m", "pip", "install", "torch", "torchaudio", "--index-url", "https://download.pytorch.org/whl/cu128")
+    # CUDA build of PyTorch. Current releases ship CUDA 13 builds (cu132, cu130), which need
+    # an NVIDIA driver from 2025 or later (580+) and a GTX 16xx / RTX 20xx or newer card.
+    # cu128 is the fallback: older PyTorch, works with 570+ drivers.
+    $ok = $false
+    foreach ($cu in @("cu132", "cu130", "cu128")) {
+        & $Py -m pip install torch torchaudio --index-url "https://download.pytorch.org/whl/$cu"
+        if ($LASTEXITCODE -eq 0) { $ok = $true; Write-Host "Installed PyTorch ($cu)." -ForegroundColor Green; break }
+        Write-Host "No PyTorch $cu build for this Python; trying the next one." -ForegroundColor Yellow
+    }
+    if (-not $ok) { throw "Could not install a CUDA build of PyTorch. Re-run with -Cpu, or see https://pytorch.org/get-started/locally/" }
 } else {
     Run $Py @("-m", "pip", "install", "torch", "torchaudio")
 }
@@ -50,18 +58,18 @@ if ($Gpu) {
 Step "Installing backend and processing packages"
 Run $Py @("-m", "pip", "install", "-r", (Join-Path $Root "backend\requirements.txt"))
 $SepReq = Join-Path $Root "packages\musifind_separation\requirements.txt"
-if ($Gpu) {
-    $tmp = Join-Path $env:TEMP "musifind-sep-gpu.txt"
-    (Get-Content $SepReq) -replace 'audio-separator\[cpu\]', 'audio-separator[gpu]' | Set-Content $tmp
-    $SepReq = $tmp
-}
+if ($Gpu) { $SepReq = Join-Path $Root "packages\musifind_separation\requirements-gpu.txt" }
 Run $Py @("-m", "pip", "install", "-r", $SepReq)
 Run $Py @("-m", "pip", "install", "-r", (Join-Path $Root "packages\requirements-transcribe.txt"))
 # basic-pitch pins TensorFlow (no Python 3.12 wheel); it runs on its bundled ONNX model instead.
 Run $Py @("-m", "pip", "install", "--no-deps", "basic-pitch==0.4.0")
 
-Step "Checking that PyTorch sees the GPU"
-& $Py -c "import torch; print('CUDA available:', torch.cuda.is_available()); print('GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'none')"
+Step "Checking which device isolation will use"
+Push-Location (Join-Path $Root "packages")
+try {
+    & $Py -m musifind_separation.benchmark --check
+    if ($Gpu -and $LASTEXITCODE -ne 0) { Write-Host "The GPU is NOT being used. See the PROBLEM line above." -ForegroundColor Red }
+} finally { Pop-Location }
 
 Step "Building the web page"
 Push-Location (Join-Path $Root "frontend")

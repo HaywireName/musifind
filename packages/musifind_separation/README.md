@@ -13,6 +13,8 @@ Model weights download on first use:
 - BS-RoFormer SW (~700 MB). audio-separator fetches it from GitHub releases into `$MUSIFIND_MODEL_DIR` (default `~/.cache/musifind/models`).
 - Demucs htdemucs_6s and htdemucs_ft (~80 MB each), from `dl.fbaipublicfiles.com`. The module skips demucs 4.1's HuggingFace path on purpose, because its Xet download can hang behind a proxy.
 
+**GPU.** Separation runs on CUDA (NVIDIA, Windows or Linux), then Apple MPS, then CPU, chosen in `device.py`. On an NVIDIA machine install the CUDA build of PyTorch first and use `requirements-gpu.txt` (see its header). `python -m musifind_separation.benchmark --check` says which device will be used, and why a present GPU is not. `python -m musifind_separation.benchmark SONG...` times each precision setting and checks its accuracy against fp32. The settings (`MUSIFIND_DEVICE`, `MUSIFIND_PRECISION`, `MUSIFIND_TORCH_COMPILE`) are described in `DEPLOY.md` at the repository root.
+
 Call `musifind_separation.preload()` once when the worker starts, so the first job doesn't pay the model load time.
 
 ## API

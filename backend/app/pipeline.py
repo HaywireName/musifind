@@ -101,6 +101,19 @@ def preload() -> None:
             fn()
 
 
+def compute_info() -> dict | None:
+    """Device and precision separation runs on ("cuda"/"mps"/"cpu"), so a deployment can
+    confirm the GPU is in use. None when the separation package has no such report."""
+    try:
+        fn = getattr(_load("musifind_separation"), "compute_info", None)
+        if not callable(fn):
+            return None
+        d = fn()
+        return {k: d.get(k) for k in ("device", "precision", "warning") if d.get(k) is not None}
+    except Exception:  # noqa: BLE001 - health must not fail on this
+        return None
+
+
 def analyze_presence(audio_wav: Path, cache_dir: Path) -> dict:
     mod = _load("musifind_separation")
     try:
