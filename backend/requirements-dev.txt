@@ -1,0 +1,7 @@
+-r requirements.txt
+pytest>=9
+httpx>=0.29
+# evaluation + browser checks
+mir_eval>=0.8
+pretty_midi>=0.2.11
+playwright>=1.66

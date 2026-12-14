@@ -1,0 +1,19 @@
+# Python 3.12 (3.11 also works). Install basic-pitch with --no-deps on 3.12,
+# because its metadata pins TensorFlow, which has no 3.12 wheel; we use its ONNX model.
+numpy>=1.26          # tested on 1.26; 2.2 reported working
+librosa>=0.10
+soundfile
+pretty_midi
+onnxruntime
+resampy
+mido
+scipy
+setuptools<70        # resampy (used by basic-pitch) still imports pkg_resources
+torch
+transkun==2.0.1      # piano model; ships its own MIT-licensed weights
+moduleconf           # transkun dependency
+soxr
+# then: pip install --no-deps basic-pitch==0.4.0
+# for tests only: mir_eval
+# drum model (no PyPI release, no license file in the repo; see README):
+adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch@85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9

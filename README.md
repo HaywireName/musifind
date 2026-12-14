@@ -1,0 +1,124 @@
+# MusiFind
+
+Upload an instrumental MP3, choose **Guitar**, **Piano** or **Drums**, and MusiFind isolates
+that instrument from the mix, transcribes what it plays, and shows the score in the browser
+(guitar also gets a tablature view).
+
+```
+musifind/             (this repository)
+  backend/            FastAPI app: uploads, job queue, progress stream, retention
+    app/              main.py (API), jobs.py (worker), pipeline.py (model adapter),
+                      audio.py (FFmpeg validation/decoding), store.py (private storage)
+    tests/            API/security/lifecycle tests (pipeline replaced by test stubs)
+    eval/             make_testset.py (reference songs with ground truth), run_eval.py
+  frontend/           React + TypeScript + Tailwind (Vite), alphaTab score renderer
+    e2e/              headless-Chrome UI and accessibility checks
+  packages/           musifind_separation, musifind_transcribe (processing packages)
+    tests/            transcription package tests (need the shared synthetic test set)
+```
+
+## Requirements
+
+* Python 3.12, Node.js 20+ (tested with 22), FFmpeg/ffprobe on `PATH`
+* ~8 GB RAM. A GPU is optional; everything runs on CPU (slower).
+* Network access on first run to download model weights: BS-RoFormer SW (~700 MB, GitHub
+  releases, stored in `$MUSIFIND_MODEL_DIR`) and Demucs htdemucs_6s/htdemucs_ft (~80 MB each,
+  `dl.fbaipublicfiles.com`). The guitar (Basic Pitch) and piano (Transkun) weights ship inside
+  their pip packages.
+* Speed on a 4-core CPU: separation runs at about 4.7x real time (a 3-minute song takes about
+  11 minutes). A CUDA GPU is used automatically if present.
+
+## Setup
+
+Install the system tools first. On macOS with Homebrew: `brew install python@3.12 node ffmpeg`.
+On Ubuntu/Debian: `sudo apt install python3.12 python3.12-venv nodejs npm ffmpeg` (use Node 20+).
+On Windows, use WSL (Ubuntu) and follow the Linux steps.
+
+```bash
+# 0. Get the code
+git clone https://github.com/HaywireName/musifind.git
+cd musifind
+
+# 1. Backend
+cd backend
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+pip install -r ../packages/musifind_separation/requirements.txt
+pip install -r ../packages/requirements-transcribe.txt
+#   basic-pitch pins TensorFlow, which has no Python 3.12 wheel. Install it without
+#   dependencies; it then runs on its bundled ONNX model via onnxruntime:
+pip install --no-deps basic-pitch==0.4.0
+
+# 2. Frontend
+cd ../frontend
+npm install
+npm run build          # outputs frontend/dist
+```
+
+## Run
+
+Production-style (one process serves the API and the built UI):
+
+```bash
+cd backend && source .venv/bin/activate
+MUSIFIND_PIPELINE_PATH=../packages MUSIFIND_FRONTEND_DIST=../frontend/dist \
+  uvicorn app.main:app --host 127.0.0.1 --port 8000
+# open http://127.0.0.1:8000
+```
+
+Development (hot reload): run the backend as above on port 8000, then
+`cd frontend && npm run dev` and open http://localhost:5173 (Vite proxies `/api`).
+
+`GET /api/health` reports whether both processing packages were found.
+
+For production hosting on a GPU server, see `DEPLOY.md`.
+
+## Configuration (environment variables)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MUSIFIND_DATA_DIR` | `./data` | Private working storage for uploads, stems and results |
+| `MUSIFIND_PIPELINE_PATH` | (empty) | Extra import path(s) for the processing packages |
+| `MUSIFIND_FRONTEND_DIST` | (empty) | Serve the built frontend from this folder |
+| `MUSIFIND_MAX_UPLOAD_MB` | `40` | Maximum upload size |
+| `MUSIFIND_MAX_DURATION_S` | `600` | Maximum recording length (seconds) |
+| `MUSIFIND_RETENTION_MINUTES` | `60` | Delete an upload and everything derived from it after this much inactivity |
+| `MUSIFIND_UPLOADS_PER_WINDOW` / `MUSIFIND_JOBS_PER_WINDOW` / `MUSIFIND_RATE_WINDOW_S` | `10` / `30` / `600` | Per-IP rate limits |
+| `MUSIFIND_CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins for the API |
+
+No API keys or paid services are used.
+
+## API
+
+All calls about an upload need the `X-MusiFind-Token` header returned once by the upload.
+
+| Method | Path | Purpose |
+|---|---|---|
+| POST | `/api/uploads` | Upload (multipart `file`), validate, decode; starts instrument detection |
+| GET | `/api/uploads/{id}` | Upload status, metadata, instrument-presence estimates |
+| GET | `/api/uploads/{id}/events` | Server-sent events for detection progress |
+| POST | `/api/uploads/{id}/jobs` | `{"instrument": "guitar"\|"piano"\|"drums", "mode": "standard"\|"sensitive", "quality": "standard"\|"high"}` |
+| GET | `/api/uploads/{id}/jobs/{job}` | Job state: `queued → separating → transcribing → rendering → completed` or `failed` |
+| GET | `/api/uploads/{id}/jobs/{job}/events` | Server-sent events with real stage progress |
+| GET | `/api/uploads/{id}/jobs/{job}/result` | Transcription, provenance, MusicXML (and guitar tab MusicXML) |
+| GET | `/api/uploads/{id}/jobs/{job}/stem` | MP3 preview of the isolated instrument |
+| DELETE | `/api/uploads/{id}` | Delete the recording and all derived files now |
+
+## Privacy and retention
+
+* Only the decoded audio is kept; the original upload file is deleted after decoding.
+* Every upload lives in its own private directory, reachable only with its secret token
+  (stored server-side as a SHA-256 hash). Nothing is served from public storage.
+* Uploads, stems and results are deleted after `MUSIFIND_RETENTION_MINUTES` of inactivity
+  (default 60), or immediately with "Delete my recording now".
+* Recordings are never used for training.
+
+## Tests
+
+```bash
+cd backend && source .venv/bin/activate
+pip install -r requirements-dev.txt
+pytest -q tests                                   # API, validation, security, lifecycle
+python eval/make_testset.py /tmp/testset          # needs fluidsynth + fluid-soundfont-gm
+python eval/run_eval.py /tmp/testset /tmp/eval.json
+```

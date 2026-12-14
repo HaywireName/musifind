@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+
+# Node / frontend build
+node_modules/
+frontend/dist/
+
+# Runtime data (uploads, stems, results, downloaded model weights)
+data/
+backend/data/
+models/
+
+# Test audio and generated stems
+*.wav
+*.mp3
+*.flac
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+.env

@@ -1,0 +1,9 @@
+# System: ffmpeg and ffprobe on PATH.
+# Python 3.12+ (tested on 3.13). CPU works; CUDA is used automatically if present.
+torch>=2.5
+demucs==4.1.0
+audio-separator[cpu]==0.49.1   # BS-RoFormer SW runner; use [gpu] on CUDA machines
+audioread                      # needed by audio-separator 0.49.1, not declared by it
+librosa>=0.10
+soundfile>=0.12
+numpy>=1.26

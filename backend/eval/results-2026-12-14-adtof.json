@@ -1,0 +1,911 @@
+{
+ "tolerance_s": 0.05,
+ "songs": {
+  "pop_100bpm": {
+   "duration_s": 35.746,
+   "presence": {
+    "guitar": {
+     "probability": 0.796,
+     "confidence": "low",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "piano": {
+     "probability": 0.647,
+     "confidence": "low",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "drums": {
+     "probability": 0.83,
+     "confidence": "medium",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    }
+   },
+   "presence_s": 16.84,
+   "guitar": {
+    "separation_s": 162.99,
+    "isolation": {
+     "instrument": "guitar",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.978,
+     "reliable": true,
+     "warnings": [],
+     "metrics": {
+      "energy_share_db": -2.64,
+      "active_fraction": 0.567,
+      "dominance_active": 0.69,
+      "type_consistency": 0.948
+     }
+    },
+    "separation": {
+     "sdr_db": 10.54,
+     "energy_share": {
+      "guitar": 0.9769,
+      "piano": 0.0225,
+      "drums": 0.0,
+      "bass": 0.0007
+     },
+     "leakage_share": 0.0231,
+     "unexplained_residual_ratio": 0.061
+    },
+    "transcription_s": 3.02,
+    "removed": {
+     "below_model_confidence": 4,
+     "likely_harmonic_ghost": 2,
+     "louder_in_piano_stem": 7,
+     "louder_in_bass_stem": 5,
+     "stem_inactive": 12,
+     "not_playable_on_guitar": 9
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 0.547,
+      "r": 0.83,
+      "f1": 0.66
+     },
+     "onset_offset": {
+      "p": 0.194,
+      "r": 0.295,
+      "f1": 0.234
+     },
+     "n_est": 170,
+     "n_ref": 112
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "piano": 0,
+      "bass": 0
+     },
+     "foreign_total": 0,
+     "n_est": 170
+    },
+    "tempo_est": 100.0,
+    "time_signature_est": "4/4",
+    "key_est": {
+     "fifths": 0,
+     "mode": "major",
+     "name": "C major",
+     "correlation": 0.9409677608750546,
+     "confidence": 0.46660925044909984
+    },
+    "solo_transcription_s": 0.71,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 0.525,
+      "r": 0.83,
+      "f1": 0.644
+     },
+     "onset_offset": {
+      "p": 0.175,
+      "r": 0.277,
+      "f1": 0.215
+     },
+     "n_est": 177,
+     "n_ref": 112
+    }
+   },
+   "piano": {
+    "separation_s": 2.07,
+    "isolation": {
+     "instrument": "piano",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.718,
+     "reliable": true,
+     "warnings": [
+      "The piano is quiet relative to the other instruments; notes may be missed."
+     ],
+     "metrics": {
+      "energy_share_db": -10.89,
+      "active_fraction": 0.525,
+      "dominance_active": 0.052,
+      "type_consistency": 0.964
+     }
+    },
+    "separation": {
+     "sdr_db": 2.52,
+     "energy_share": {
+      "guitar": 0.1513,
+      "piano": 0.8435,
+      "drums": 0.0,
+      "bass": 0.0052
+     },
+     "leakage_share": 0.1565,
+     "unexplained_residual_ratio": 0.4587
+    },
+    "transcription_s": 15.19,
+    "removed": {
+     "louder_in_guitar_stem": 3,
+     "louder_in_bass_stem": 3,
+     "stem_inactive": 18
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 0.97,
+      "r": 0.889,
+      "f1": 0.928
+     },
+     "onset_offset": {
+      "p": 0.924,
+      "r": 0.847,
+      "f1": 0.884
+     },
+     "n_est": 66,
+     "n_ref": 72
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "guitar": 2,
+      "bass": 0
+     },
+     "foreign_total": 2,
+     "n_est": 66
+    },
+    "tempo_est": 100.0,
+    "time_signature_est": "4/4",
+    "key_est": {
+     "fifths": 0,
+     "mode": "major",
+     "name": "C major",
+     "correlation": 0.9310372883426308,
+     "confidence": 0.5721930342420467
+    },
+    "solo_transcription_s": 11.35,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 0.972,
+      "r": 0.972,
+      "f1": 0.972
+     },
+     "onset_offset": {
+      "p": 0.931,
+      "r": 0.931,
+      "f1": 0.931
+     },
+     "n_est": 72,
+     "n_ref": 72
+    }
+   },
+   "drums": {
+    "separation_s": 2.07,
+    "isolation": {
+     "instrument": "drums",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.904,
+     "reliable": true,
+     "warnings": [],
+     "metrics": {
+      "energy_share_db": -9.37,
+      "active_fraction": 0.265,
+      "dominance_active": 0.29,
+      "type_consistency": 0.868
+     }
+    },
+    "separation": {
+     "sdr_db": 14.35,
+     "energy_share": {
+      "guitar": 0.0002,
+      "piano": 0.0003,
+      "drums": 0.9994,
+      "bass": 0.0001
+     },
+     "leakage_share": 0.0006,
+     "unexplained_residual_ratio": 0.0359
+    },
+    "transcription_s": 0.86,
+    "removed": {},
+    "drums_end_to_end": {
+     "any_hit": {
+      "p": 1.0,
+      "r": 0.963,
+      "f1": 0.981,
+      "n_est": 103,
+      "n_ref": 107
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 17,
+      "n_ref": 17
+     },
+     "snare": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 16,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 1.0,
+      "r": 0.956,
+      "f1": 0.977,
+      "n_est": 65,
+      "n_ref": 68
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 2,
+      "n_ref": 2
+     },
+     "tom": {
+      "p": 1.0,
+      "r": 0.75,
+      "f1": 0.857,
+      "n_est": 3,
+      "n_ref": 4
+     }
+    },
+    "tempo_est": 100.0,
+    "time_signature_est": "4/4",
+    "key_est": null,
+    "solo_transcription_s": 0.79,
+    "drums_on_true_stem": {
+     "any_hit": {
+      "p": 1.0,
+      "r": 0.963,
+      "f1": 0.981,
+      "n_est": 103,
+      "n_ref": 107
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 17,
+      "n_ref": 17
+     },
+     "snare": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 16,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 1.0,
+      "r": 0.956,
+      "f1": 0.977,
+      "n_est": 65,
+      "n_ref": 68
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 2,
+      "n_ref": 2
+     },
+     "tom": {
+      "p": 1.0,
+      "r": 0.75,
+      "f1": 0.857,
+      "n_est": 3,
+      "n_ref": 4
+     }
+    }
+   }
+  },
+  "rock_132bpm": {
+   "duration_s": 26.89,
+   "presence": {
+    "guitar": {
+     "probability": 0.998,
+     "confidence": "medium",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "piano": {
+     "probability": 0.536,
+     "confidence": "low",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "drums": {
+     "probability": 0.975,
+     "confidence": "high",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    }
+   },
+   "presence_s": 7.78,
+   "guitar": {
+    "separation_s": 97.4,
+    "isolation": {
+     "instrument": "guitar",
+     "status": "low_confidence",
+     "model": "Demucs htdemucs_6s (backup: main model did not recognize the guitar)",
+     "confidence": 0.6,
+     "reliable": false,
+     "warnings": [
+      "The main model put this part in its 'other' stem instead of guitar, so the backup model's guitar stem is used. The backup is less precise and may include some piano."
+     ],
+     "metrics": {
+      "energy_share_db": -1.79,
+      "active_fraction": 0.546,
+      "dominance_active": 0.588,
+      "type_consistency": 0.933
+     }
+    },
+    "separation": {
+     "sdr_db": 10.18,
+     "energy_share": {
+      "guitar": 0.9659,
+      "piano": 0.0327,
+      "drums": 0.0014,
+      "bass": 0.0
+     },
+     "leakage_share": 0.0341,
+     "unexplained_residual_ratio": 0.0626
+    },
+    "transcription_s": 0.91,
+    "removed": {
+     "below_instrument_range": 3,
+     "likely_harmonic_ghost": 3,
+     "louder_in_piano_stem": 3
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 0.688,
+      "r": 0.963,
+      "f1": 0.802
+     },
+     "onset_offset": {
+      "p": 0.25,
+      "r": 0.35,
+      "f1": 0.292
+     },
+     "n_est": 112,
+     "n_ref": 80
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "piano": 29,
+      "bass": 0
+     },
+     "foreign_total": 29,
+     "n_est": 112
+    },
+    "tempo_est": 132.0,
+    "time_signature_est": "4/4",
+    "key_est": {
+     "fifths": 2,
+     "mode": "minor",
+     "name": "B minor",
+     "correlation": 0.6496442043627153,
+     "confidence": 0.42868938813320545
+    },
+    "solo_transcription_s": 0.51,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 0.964,
+      "r": 1.0,
+      "f1": 0.982
+     },
+     "onset_offset": {
+      "p": 0.253,
+      "r": 0.263,
+      "f1": 0.258
+     },
+     "n_est": 83,
+     "n_ref": 80
+    }
+   },
+   "piano": {
+    "separation_s": 1.56,
+    "isolation": {
+     "instrument": "piano",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.777,
+     "reliable": true,
+     "warnings": [
+      "The piano is quiet relative to the other instruments; notes may be missed."
+     ],
+     "metrics": {
+      "energy_share_db": -11.51,
+      "active_fraction": 0.534,
+      "dominance_active": 0.114,
+      "type_consistency": 0.886
+     }
+    },
+    "separation": {
+     "sdr_db": 11.51,
+     "energy_share": {
+      "guitar": 0.0007,
+      "piano": 0.998,
+      "drums": 0.0004,
+      "bass": 0.0009
+     },
+     "leakage_share": 0.002,
+     "unexplained_residual_ratio": 0.0675
+    },
+    "transcription_s": 9.65,
+    "removed": {
+     "louder_in_bass_stem": 4
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 1.0,
+      "r": 0.944,
+      "f1": 0.971
+     },
+     "onset_offset": {
+      "p": 0.971,
+      "r": 0.917,
+      "f1": 0.943
+     },
+     "n_est": 68,
+     "n_ref": 72
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "guitar": 0,
+      "bass": 0
+     },
+     "foreign_total": 0,
+     "n_est": 68
+    },
+    "tempo_est": 132.0,
+    "time_signature_est": "4/4",
+    "key_est": {
+     "fifths": 2,
+     "mode": "major",
+     "name": "D major",
+     "correlation": 0.8400101189297303,
+     "confidence": 0.06779406401531352
+    },
+    "solo_transcription_s": 9.43,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0
+     },
+     "onset_offset": {
+      "p": 0.972,
+      "r": 0.972,
+      "f1": 0.972
+     },
+     "n_est": 72,
+     "n_ref": 72
+    }
+   },
+   "drums": {
+    "separation_s": 1.56,
+    "isolation": {
+     "instrument": "drums",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.97,
+     "reliable": true,
+     "warnings": [],
+     "metrics": {
+      "energy_share_db": -7.75,
+      "active_fraction": 0.411,
+      "dominance_active": 0.358,
+      "type_consistency": 0.854
+     }
+    },
+    "separation": {
+     "sdr_db": 14.35,
+     "energy_share": {
+      "guitar": 0.0003,
+      "piano": 0.0002,
+      "drums": 0.9985,
+      "bass": 0.001
+     },
+     "leakage_share": 0.0015,
+     "unexplained_residual_ratio": 0.0347
+    },
+    "transcription_s": 0.73,
+    "removed": {},
+    "drums_end_to_end": {
+     "any_hit": {
+      "p": 1.0,
+      "r": 0.957,
+      "f1": 0.978,
+      "n_est": 110,
+      "n_ref": 115
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 25,
+      "n_ref": 25
+     },
+     "snare": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 16,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 1.0,
+      "r": 0.941,
+      "f1": 0.97,
+      "n_est": 64,
+      "n_ref": 68
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 2,
+      "n_ref": 2
+     },
+     "tom": {
+      "p": 1.0,
+      "r": 0.75,
+      "f1": 0.857,
+      "n_est": 3,
+      "n_ref": 4
+     }
+    },
+    "tempo_est": 132.0,
+    "time_signature_est": "4/4",
+    "key_est": null,
+    "solo_transcription_s": 0.6,
+    "drums_on_true_stem": {
+     "any_hit": {
+      "p": 1.0,
+      "r": 0.965,
+      "f1": 0.982,
+      "n_est": 111,
+      "n_ref": 115
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 25,
+      "n_ref": 25
+     },
+     "snare": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 16,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 1.0,
+      "r": 0.956,
+      "f1": 0.977,
+      "n_est": 65,
+      "n_ref": 68
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 2,
+      "n_ref": 2
+     },
+     "tom": {
+      "p": 1.0,
+      "r": 0.75,
+      "f1": 0.857,
+      "n_est": 3,
+      "n_ref": 4
+     }
+    }
+   }
+  },
+  "waltz_84bpm": {
+   "duration_s": 29.812,
+   "presence": {
+    "guitar": {
+     "probability": 0.988,
+     "confidence": "low",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "piano": {
+     "probability": 0.964,
+     "confidence": "low",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    },
+    "drums": {
+     "probability": 0.761,
+     "confidence": "medium",
+     "method": "htdemucs_6s stem energy on 3x10s excerpts (heuristic mapping, not a trained classifier)"
+    }
+   },
+   "presence_s": 7.38,
+   "guitar": {
+    "separation_s": 106.59,
+    "isolation": {
+     "instrument": "guitar",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 1.0,
+     "reliable": true,
+     "warnings": [],
+     "metrics": {
+      "energy_share_db": -4.63,
+      "active_fraction": 0.589,
+      "dominance_active": 0.495,
+      "type_consistency": 0.965
+     }
+    },
+    "separation": {
+     "sdr_db": 14.59,
+     "energy_share": {
+      "guitar": 0.9974,
+      "piano": 0.0011,
+      "drums": 0.0013,
+      "bass": 0.0003
+     },
+     "leakage_share": 0.0026,
+     "unexplained_residual_ratio": 0.0319
+    },
+    "transcription_s": 0.89,
+    "removed": {
+     "below_model_confidence": 1,
+     "likely_harmonic_ghost": 13,
+     "louder_in_bass_stem": 1,
+     "stem_inactive": 4,
+     "not_playable_on_guitar": 3
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 0.434,
+      "r": 1.0,
+      "f1": 0.605
+     },
+     "onset_offset": {
+      "p": 0.217,
+      "r": 0.5,
+      "f1": 0.303
+     },
+     "n_est": 166,
+     "n_ref": 72
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "piano": 10,
+      "bass": 0
+     },
+     "foreign_total": 10,
+     "n_est": 166
+    },
+    "tempo_est": 84.0,
+    "time_signature_est": "3/4",
+    "key_est": {
+     "fifths": 0,
+     "mode": "major",
+     "name": "C major",
+     "correlation": 0.9668677774654255,
+     "confidence": 0.9956939686704974
+    },
+    "solo_transcription_s": 0.52,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 0.398,
+      "r": 1.0,
+      "f1": 0.569
+     },
+     "onset_offset": {
+      "p": 0.265,
+      "r": 0.667,
+      "f1": 0.379
+     },
+     "n_est": 181,
+     "n_ref": 72
+    }
+   },
+   "piano": {
+    "separation_s": 1.65,
+    "isolation": {
+     "instrument": "piano",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.788,
+     "reliable": true,
+     "warnings": [
+      "The piano is quiet relative to the other instruments; notes may be missed."
+     ],
+     "metrics": {
+      "energy_share_db": -9.17,
+      "active_fraction": 0.56,
+      "dominance_active": 0.104,
+      "type_consistency": 0.977
+     }
+    },
+    "separation": {
+     "sdr_db": 9.68,
+     "energy_share": {
+      "guitar": 0.0018,
+      "piano": 0.9958,
+      "drums": 0.0007,
+      "bass": 0.0017
+     },
+     "leakage_share": 0.0042,
+     "unexplained_residual_ratio": 0.1021
+    },
+    "transcription_s": 9.59,
+    "removed": {
+     "louder_in_bass_stem": 2,
+     "louder_in_guitar_stem": 2,
+     "stem_inactive": 1
+    },
+    "notes_end_to_end": {
+     "onset": {
+      "p": 0.981,
+      "r": 0.929,
+      "f1": 0.954
+     },
+     "onset_offset": {
+      "p": 0.868,
+      "r": 0.821,
+      "f1": 0.844
+     },
+     "n_est": 53,
+     "n_ref": 56
+    },
+    "contamination": {
+     "foreign_by_source": {
+      "guitar": 0,
+      "bass": 0
+     },
+     "foreign_total": 0,
+     "n_est": 53
+    },
+    "tempo_est": 84.0,
+    "time_signature_est": "3/4",
+    "key_est": {
+     "fifths": 0,
+     "mode": "major",
+     "name": "C major",
+     "correlation": 0.9568614205031652,
+     "confidence": 0.9500820901742885
+    },
+    "solo_transcription_s": 9.63,
+    "notes_on_true_stem": {
+     "onset": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0
+     },
+     "onset_offset": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0
+     },
+     "n_est": 56,
+     "n_ref": 56
+    }
+   },
+   "drums": {
+    "separation_s": 1.73,
+    "isolation": {
+     "instrument": "drums",
+     "status": "ok",
+     "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+     "confidence": 0.865,
+     "reliable": true,
+     "warnings": [],
+     "metrics": {
+      "energy_share_db": -12.26,
+      "active_fraction": 0.225,
+      "dominance_active": 0.304,
+      "type_consistency": 0.834
+     }
+    },
+    "separation": {
+     "sdr_db": 8.81,
+     "energy_share": {
+      "guitar": 0.0,
+      "piano": 0.0001,
+      "drums": 0.9998,
+      "bass": 0.0
+     },
+     "leakage_share": 0.0002,
+     "unexplained_residual_ratio": 0.1303
+    },
+    "transcription_s": 0.73,
+    "removed": {},
+    "drums_end_to_end": {
+     "any_hit": {
+      "p": 0.974,
+      "r": 0.685,
+      "f1": 0.804,
+      "n_est": 38,
+      "n_ref": 54
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 9,
+      "n_ref": 9
+     },
+     "snare": {
+      "p": 0.0,
+      "r": 0.0,
+      "f1": 0.0,
+      "n_est": 0,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 0.5,
+      "r": 0.667,
+      "f1": 0.571,
+      "n_est": 4,
+      "n_ref": 3
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 0.962,
+      "f1": 0.98,
+      "n_est": 25,
+      "n_ref": 26
+     }
+    },
+    "tempo_est": 84.0,
+    "time_signature_est": "3/4",
+    "key_est": null,
+    "solo_transcription_s": 0.73,
+    "drums_on_true_stem": {
+     "any_hit": {
+      "p": 1.0,
+      "r": 0.963,
+      "f1": 0.981,
+      "n_est": 52,
+      "n_ref": 54
+     },
+     "kick": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 9,
+      "n_ref": 9
+     },
+     "snare": {
+      "p": 1.0,
+      "r": 1.0,
+      "f1": 1.0,
+      "n_est": 16,
+      "n_ref": 16
+     },
+     "hihat": {
+      "p": 1.0,
+      "r": 0.667,
+      "f1": 0.8,
+      "n_est": 2,
+      "n_ref": 3
+     },
+     "cymbal": {
+      "p": 1.0,
+      "r": 0.962,
+      "f1": 0.98,
+      "n_est": 25,
+      "n_ref": 26
+     }
+    }
+   }
+  }
+ }
+}
