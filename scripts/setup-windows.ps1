@@ -1,8 +1,9 @@
 # MusiFind one-time setup for Windows 10/11 (PowerShell).
 # Run from the repository folder:  powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
 # Options:  -Gpu   force the NVIDIA CUDA build of PyTorch
-#           -Cpu   force the CPU-only build (default when no NVIDIA GPU is found)
-param([switch]$Gpu, [switch]$Cpu)
+#           -Amd   force AMD's ROCm build of PyTorch (Windows 11, Radeon RX 7000 / 9000 series)
+#           -Cpu   force the CPU-only build (default when no supported GPU is found)
+param([switch]$Gpu, [switch]$Amd, [switch]$Cpu)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 
@@ -27,11 +28,37 @@ Need "ffprobe" "winget install Gyan.FFmpeg"
 & py -3.12 --version
 if ($LASTEXITCODE -ne 0) { throw "Python 3.12 is required. Install it with:  winget install Python.Python.3.12" }
 
-if (-not $Gpu -and -not $Cpu) {
+# AMD's PyTorch for Windows (ROCm 7.2.1). Supported cards, per AMD's compatibility matrix:
+# RX 9070 / 9070 XT / 9060 XT, AI PRO R9700, RX 7900 XTX, PRO W7900, RX 7700 (other
+# RDNA3/RDNA4 cards may work but are not on AMD's list). Needs Windows 11, Python 3.12 and
+# AMD Software: Adrenalin 26.2.2 or newer.
+$RocmBase = "https://repo.radeon.com/rocm/windows/rocm-rel-7.2.1"
+$RocmSdk = @("rocm_sdk_core-7.2.1-py3-none-win_amd64.whl", "rocm_sdk_devel-7.2.1-py3-none-win_amd64.whl",
+             "rocm_sdk_libraries_custom-7.2.1-py3-none-win_amd64.whl", "rocm-7.2.1.tar.gz")
+$RocmTorch = @("torch-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl", "torchaudio-2.9.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl",
+               "torchvision-0.24.1%2Brocm7.2.1-cp312-cp312-win_amd64.whl")
+$RocmCards = 'RX 9070|RX 9060|R9700|RX 7900|W7900|RX 7800|RX 7700'
+
+if (-not $Gpu -and -not $Amd -and -not $Cpu) {
     $Gpu = [bool](Get-Command nvidia-smi -ErrorAction SilentlyContinue)
+    if (-not $Gpu) {
+        $cards = (Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name }) -join "; "
+        if ($cards -match 'Radeon') {
+            Write-Host "AMD graphics found: $cards" -ForegroundColor Cyan
+            if ($cards -match $RocmCards) { $Amd = $true }
+            else {
+                Write-Host ("This Radeon is not on AMD's list for PyTorch on Windows (RX 7000 / 9000 series). " +
+                            "Using the CPU. Run with -Amd to try the GPU anyway.") -ForegroundColor Yellow
+            }
+        }
+    }
 }
-if ($Gpu) { Write-Host "NVIDIA GPU mode: installing the CUDA build of PyTorch." -ForegroundColor Green }
-else      { Write-Host "CPU mode: no NVIDIA GPU found (or -Cpu given). Isolation will be slow." -ForegroundColor Yellow }
+if ($Amd -and [Environment]::OSVersion.Version.Build -lt 22000) {
+    throw "AMD's PyTorch for Windows needs Windows 11. Re-run with -Cpu."
+}
+if ($Gpu)     { Write-Host "NVIDIA GPU mode: installing the CUDA build of PyTorch." -ForegroundColor Green }
+elseif ($Amd) { Write-Host "AMD GPU mode: installing AMD's ROCm build of PyTorch (needs Adrenalin driver 26.2.2+)." -ForegroundColor Green }
+else          { Write-Host "CPU mode: no supported GPU found (or -Cpu given). Isolation will be slow." -ForegroundColor Yellow }
 
 Step "Creating Python virtual environment in backend\.venv"
 $Venv = Join-Path $Root "backend\.venv"
@@ -51,16 +78,24 @@ if ($Gpu) {
         Write-Host "No PyTorch $cu build for this Python; trying the next one." -ForegroundColor Yellow
     }
     if (-not $ok) { throw "Could not install a CUDA build of PyTorch. Re-run with -Cpu, or see https://pytorch.org/get-started/locally/" }
+} elseif ($Amd) {
+    # ROCm runtime first, then PyTorch built for it (AMD's own wheels, Python 3.12 only).
+    Run $Py (@("-m", "pip", "install", "--no-cache-dir") + ($RocmSdk | ForEach-Object { "$RocmBase/$_" }))
+    Run $Py (@("-m", "pip", "install", "--no-cache-dir") + ($RocmTorch | ForEach-Object { "$RocmBase/$_" }))
 } else {
     Run $Py @("-m", "pip", "install", "torch", "torchaudio")
 }
 
+# Keep the PyTorch build installed above: later requirements must not swap it for PyPI's CPU build.
+$Cons = Join-Path $env:TEMP "musifind-torch-constraints.txt"
+(& $Py -m pip freeze) | Where-Object { $_ -match '^(torch|torchaudio|torchvision)==' } | Set-Content $Cons
+
 Step "Installing backend and processing packages"
-Run $Py @("-m", "pip", "install", "-r", (Join-Path $Root "backend\requirements.txt"))
+Run $Py @("-m", "pip", "install", "-c", $Cons, "-r", (Join-Path $Root "backend\requirements.txt"))
 $SepReq = Join-Path $Root "packages\musifind_separation\requirements.txt"
 if ($Gpu) { $SepReq = Join-Path $Root "packages\musifind_separation\requirements-gpu.txt" }
-Run $Py @("-m", "pip", "install", "-r", $SepReq)
-Run $Py @("-m", "pip", "install", "-r", (Join-Path $Root "packages\requirements-transcribe.txt"))
+Run $Py @("-m", "pip", "install", "-c", $Cons, "-r", $SepReq)
+Run $Py @("-m", "pip", "install", "-c", $Cons, "-r", (Join-Path $Root "packages\requirements-transcribe.txt"))
 # basic-pitch pins TensorFlow (no Python 3.12 wheel); it runs on its bundled ONNX model instead.
 Run $Py @("-m", "pip", "install", "--no-deps", "basic-pitch==0.4.0")
 
@@ -68,7 +103,7 @@ Step "Checking which device isolation will use"
 Push-Location (Join-Path $Root "packages")
 try {
     & $Py -m musifind_separation.benchmark --check
-    if ($Gpu -and $LASTEXITCODE -ne 0) { Write-Host "The GPU is NOT being used. See the PROBLEM line above." -ForegroundColor Red }
+    if (($Gpu -or $Amd) -and $LASTEXITCODE -ne 0) { Write-Host "The GPU is NOT being used. See the PROBLEM line above." -ForegroundColor Red }
 } finally { Pop-Location }
 
 Step "Building the web page"

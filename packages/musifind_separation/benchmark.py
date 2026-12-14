@@ -167,7 +167,8 @@ def check() -> int:
     if info["device"] == "cpu":
         print("\nNo GPU found: separation will run on the CPU (about 4-5x slower than real time).")
     else:
-        print(f"\nOK: separation will run on {info['device'].upper()}"
+        where = info.get("gpu_backend") or info["device"].upper()
+        print(f"\nOK: separation will run on {where}"
               + (f" ({info.get('gpu')})" if info.get("gpu") else "") + f" with {info['precision']} precision.")
     return 0
 

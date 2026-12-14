@@ -53,8 +53,10 @@ do all of the setup and start-up steps below for you.
    powershell -ExecutionPolicy Bypass -File scripts\setup-windows.ps1
    ```
    It finds an NVIDIA GPU automatically (`nvidia-smi`) and then installs the CUDA build of
-   PyTorch **before** anything else, so the GPU is actually used. Near the end it prints
-   `CUDA available: True` when the GPU will be used. Force a mode with `-Gpu` or `-Cpu`.
+   PyTorch **before** anything else, so the GPU is actually used. With a supported AMD Radeon
+   (RX 7000 / 9000 series, Windows 11) it installs AMD's ROCm build of PyTorch instead; update
+   the AMD Adrenalin driver to 26.2.2 or newer first. Near the end it prints
+   `OK: separation will run on ...` when the GPU will be used. Force a mode with `-Gpu`, `-Amd` or `-Cpu`.
 4. Start MusiFind:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1

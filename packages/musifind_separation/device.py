@@ -7,7 +7,9 @@ report what was actually used.
 Environment variables (all optional):
 
   MUSIFIND_DEVICE     auto (default) | cuda | mps | cpu
-                      auto picks CUDA (NVIDIA, Windows or Linux), then Apple MPS, then CPU.
+                      auto picks CUDA, then Apple MPS, then CPU. "cuda" also covers AMD GPUs
+                      through PyTorch's ROCm build (Linux, and Windows 11 for RX 7000/9000),
+                      which PyTorch exposes under the same name.
   MUSIFIND_PRECISION  auto (default) | fp32 | autocast | fp16
                       auto = autocast on CUDA, fp32 elsewhere. autocast runs the big matrix
                       products in half precision and keeps the numerically sensitive parts
@@ -95,7 +97,12 @@ def gpu_hint() -> str:
         import torch
     except ImportError:
         return ""
-    if torch.cuda.is_available() or not shutil.which("nvidia-smi"):
+    if torch.cuda.is_available():
+        return ""
+    if not shutil.which("nvidia-smi"):
+        if getattr(torch.version, "hip", None):
+            return (f"PyTorch is the AMD ROCm build (HIP {torch.version.hip}) but cannot use the GPU. "
+                    "Check that the card is on AMD's supported list and the Adrenalin driver is current.")
         return ""
     if torch.version.cuda is None:
         return ("An NVIDIA GPU is present but the installed PyTorch is the CPU-only build "
@@ -109,9 +116,13 @@ def describe() -> dict:
     """What separation will run on, for logs, /api/health and the benchmark."""
     import torch
 
+    hip = getattr(torch.version, "hip", None)
     d = {"device": device(), "precision": precision(), "torch_compile": torch_compile(),
          "torch": torch.__version__, "torch_cuda": torch.version.cuda}
+    if hip:
+        d["torch_rocm"] = hip
     if d["device"] == "cuda":
+        d["gpu_backend"] = "ROCm (AMD)" if hip else "CUDA (NVIDIA)"
         props = torch.cuda.get_device_properties(0)
         d["gpu"] = props.name
         d["gpu_memory_gb"] = round(props.total_memory / 2**30, 1)

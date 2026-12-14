@@ -18,6 +18,14 @@ announcing wait times.
   Turing (GTX 16xx, RTX 20xx) and newer cards. Pascal (GTX 10xx) and older need the CUDA 12.6
   legacy build of an older PyTorch.
 * Apple Silicon Macs work through MPS (picked automatically), which is useful for local testing.
+* AMD Radeon GPUs work through PyTorch's ROCm build, which PyTorch reports as `cuda`, so nothing
+  else changes. On Windows that is AMD's own PyTorch 2.9 for ROCm 7.2.1: Windows 11, Python 3.12,
+  Adrenalin driver 26.2.2+, and a card on AMD's list (RX 9070 / 9070 XT / 9060 XT, AI PRO R9700,
+  RX 7900 XTX, PRO W7900, RX 7700). `scripts\setup-windows.ps1` detects a Radeon and installs it
+  (`-Amd` forces it). Older Radeons (RX 6000 and earlier) are not supported by it and fall back to
+  the CPU. On Linux use the ROCm wheels from https://pytorch.org/get-started/locally/. Use
+  `requirements.txt` (not `requirements-gpu.txt`) on AMD: the separation models run in PyTorch, and
+  onnxruntime-gpu is NVIDIA-only.
 
 ## Install (GPU variants)
 
