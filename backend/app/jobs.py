@@ -324,6 +324,29 @@ class JobManager:
 
         return on_preview, close
 
+    @staticmethod
+    def _encode_stem_preview(upload_id: str, stem: Any, dst: Any):
+        """Start the stem's MP3 preview encode on a side thread; returns a join() that
+        gives True when the preview was written."""
+        out = {"ok": False}
+
+        def run() -> None:
+            try:
+                audio.encode_preview(stem, dst)
+                out["ok"] = True
+            except Exception:  # noqa: BLE001 - preview is optional
+                log.warning("stem preview failed for %s", upload_id)
+
+        if not (stem and stem.exists()):
+            return lambda: False
+        th = threading.Thread(target=run, name="musifind-stem-mp3", daemon=True)
+        th.start()
+
+        def join() -> bool:
+            th.join()
+            return out["ok"]
+        return join
+
     def _transcribe(self, upload_id: str, job_id: str) -> None:
         job = store.get_job(upload_id, job_id)
         if job is None or job["state"] != "queued":
@@ -373,6 +396,10 @@ class JobManager:
                     code="instrument_absent", retryable=False,
                 )
 
+            # The MP3 preview needs only the stem: encode it (ffmpeg, one core) while the
+            # transcription runs instead of after it.
+            stem_mp3 = self._encode_stem_preview(upload_id, stem, d / "results" / f"{job['result_key']}-stem.mp3")
+
             t = time.time()
             self._set_job(job, state="transcribing", stage_progress=None, detail=None)
             with self._transcribe_lock:
@@ -384,13 +411,7 @@ class JobManager:
             pipeline.validate_musicxml(res.get("musicxml"), what="score")
             if inst == "guitar":
                 pipeline.validate_musicxml(res.get("musicxml_tab"), what="guitar tablature")
-            preview_ok = False
-            if stem and stem.exists():
-                try:
-                    audio.encode_preview(stem, d / "results" / f"{job['result_key']}-stem.mp3")
-                    preview_ok = True
-                except Exception:  # noqa: BLE001 - preview is optional
-                    log.warning("stem preview failed for %s", upload_id)
+            preview_ok = stem_mp3()
             timings["rendering_s"] = round(time.time() - t, 2)
 
             result = {
