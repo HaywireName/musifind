@@ -1,0 +1,905 @@
+{
+ "testdata/pop_100bpm/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 35.746,
+  "confidence": 0.978,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -2.64,
+   "active_fraction": 0.567,
+   "dominance_active": 0.69,
+   "type_consistency": 0.948,
+   "overlap_with_other_stems": {
+    "bass": 0.238,
+    "drums": 0.173,
+    "other": 0.0,
+    "vocals": 0.0,
+    "piano": 0.558
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 1.0,
+    "type": 1.0,
+    "separation": 0.854
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "0078e0a76f6fa2ab1138cda84c7c8282845cf562745e1fbb133d41e248f1cb96",
+  "elapsed_s": 170.48,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.961,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.4,
+     "active_fraction": 0.265
+    },
+    "guitar": {
+     "probability": 0.997,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -2.6,
+     "active_fraction": 0.567
+    },
+    "piano": {
+     "probability": 0.933,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -10.9,
+     "active_fraction": 0.525
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.982,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -7.2,
+     "active_fraction": 0.253
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -78.2,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -92.9,
+     "active_fraction": 0.0
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 35.7,
+   "source_sha256": "0078e0a76f6fa2ab1138cda84c7c8282845cf562745e1fbb133d41e248f1cb96"
+  },
+  "cached": true
+ },
+ "testdata/rock_132bpm/mix.mp3": {
+  "instrument": "guitar",
+  "status": "low_confidence",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "drums": "<path>",
+   "bass": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "Demucs htdemucs_6s (backup: main model did not recognize the guitar)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 26.89,
+  "confidence": 0.6,
+  "reliable": false,
+  "warnings": [
+   "The main model put this part in its 'other' stem instead of guitar, so the backup model's guitar stem is used. The backup is less precise and may include some piano."
+  ],
+  "metrics": {
+   "energy_share_db": -1.77,
+   "active_fraction": 0.546,
+   "dominance_active": 0.592,
+   "type_consistency": 0.931,
+   "overlap_with_other_stems": {
+    "drums": 0.089,
+    "bass": 0.073,
+    "other": 0.447,
+    "vocals": 0.641,
+    "piano": 0.139
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 1.0,
+    "type": 1.0,
+    "separation": 0.647
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "2a7cc8ed512f2c3eae9f21742baada63d213e8765bd6db4f25b04e41848c6034",
+  "elapsed_s": 95.82,
+  "presence_refined": null,
+  "cached": true
+ },
+ "testdata/waltz_84bpm/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 29.812,
+  "confidence": 1.0,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -4.63,
+   "active_fraction": 0.589,
+   "dominance_active": 0.495,
+   "type_consistency": 0.965,
+   "overlap_with_other_stems": {
+    "bass": 0.198,
+    "drums": 0.057,
+    "other": 0.0,
+    "vocals": 0.0,
+    "piano": 0.46
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 1.0,
+    "type": 1.0,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "58c407e1e1d741431398069ee26fe4a2fe77756dc30ab51c020ee82368371814",
+  "elapsed_s": 120.81,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.893,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -12.3,
+     "active_fraction": 0.225
+    },
+    "guitar": {
+     "probability": 0.993,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.6,
+     "active_fraction": 0.589
+    },
+    "piano": {
+     "probability": 0.963,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.2,
+     "active_fraction": 0.56
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.995,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -3.9,
+     "active_fraction": 0.364
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -74.5,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -91.1,
+     "active_fraction": 0.0
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 29.8,
+   "source_sha256": "58c407e1e1d741431398069ee26fe4a2fe77756dc30ab51c020ee82368371814"
+  },
+  "cached": true
+ },
+ "real/real_funk_comp/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 25.0,
+  "confidence": 0.964,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -4.17,
+   "active_fraction": 0.79,
+   "dominance_active": 0.388,
+   "type_consistency": 0.745,
+   "overlap_with_other_stems": {
+    "bass": 0.185,
+    "drums": 0.059,
+    "other": 0.0,
+    "vocals": 0.184,
+    "piano": 0.0
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 0.967,
+    "type": 0.863,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "428e8781eb7b89fbdb70ff274fb683008cb598025005c960f5ae2ed45b7de559",
+  "elapsed_s": 121.23,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.985,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.7,
+     "active_fraction": 0.651
+    },
+    "guitar": {
+     "probability": 0.994,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.2,
+     "active_fraction": 0.79
+    },
+    "piano": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -91.5,
+     "active_fraction": 0.0
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.971,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.5,
+     "active_fraction": 0.998
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -86.6,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.988,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.2,
+     "active_fraction": 0.764
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 25.0,
+   "source_sha256": "428e8781eb7b89fbdb70ff274fb683008cb598025005c960f5ae2ed45b7de559"
+  },
+  "cached": true
+ },
+ "real/real_bn_solo/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 25.0,
+  "confidence": 1.0,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -4.29,
+   "active_fraction": 0.928,
+   "dominance_active": 0.445,
+   "type_consistency": 0.965,
+   "overlap_with_other_stems": {
+    "bass": 0.068,
+    "drums": 0.184,
+    "other": 0.0,
+    "vocals": 0.198,
+    "piano": 0.0
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 1.0,
+    "type": 1.0,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "5db48552a59f61d9af46feb251cc87e1ab18cbd138eb11324a7062ddd0e02fbf",
+  "elapsed_s": 134.78,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.983,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -7.1,
+     "active_fraction": 0.61
+    },
+    "guitar": {
+     "probability": 0.994,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.3,
+     "active_fraction": 0.928
+    },
+    "piano": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -90.9,
+     "active_fraction": 0.0
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.979,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -7.6,
+     "active_fraction": 0.658
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -87.7,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.988,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.1,
+     "active_fraction": 0.901
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 25.0,
+   "source_sha256": "5db48552a59f61d9af46feb251cc87e1ab18cbd138eb11324a7062ddd0e02fbf"
+  },
+  "cached": true
+ },
+ "real/real_funk_solo_piano/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 25.0,
+  "confidence": 0.969,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -4.97,
+   "active_fraction": 0.869,
+   "dominance_active": 0.356,
+   "type_consistency": 0.942,
+   "overlap_with_other_stems": {
+    "bass": 0.21,
+    "drums": 0.076,
+    "other": 0.0,
+    "vocals": 0.202,
+    "piano": 0.327
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 0.874,
+    "type": 1.0,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "3574f6d68397e8cfc7e6709f878a187dd3d461b51b281a88975ae18cb77b825f",
+  "elapsed_s": 151.45,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.979,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -7.6,
+     "active_fraction": 0.301
+    },
+    "guitar": {
+     "probability": 0.992,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -5.0,
+     "active_fraction": 0.869
+    },
+    "piano": {
+     "probability": 0.975,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.1,
+     "active_fraction": 0.608
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.957,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.6,
+     "active_fraction": 0.974
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -79.3,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.985,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.7,
+     "active_fraction": 0.77
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 25.0,
+   "source_sha256": "3574f6d68397e8cfc7e6709f878a187dd3d461b51b281a88975ae18cb77b825f"
+  },
+  "cached": true
+ },
+ "real/real_bn_comp_piano/mix.mp3": {
+  "instrument": "guitar",
+  "status": "ok",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "drums": "<path>",
+   "other": "<path>",
+   "vocals": "<path>",
+   "piano": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 25.0,
+  "confidence": 0.925,
+  "reliable": true,
+  "warnings": [],
+  "metrics": {
+   "energy_share_db": -4.99,
+   "active_fraction": 0.854,
+   "dominance_active": 0.332,
+   "type_consistency": 0.747,
+   "overlap_with_other_stems": {
+    "bass": 0.111,
+    "drums": 0.169,
+    "other": 0.0,
+    "vocals": 0.091,
+    "piano": 0.227
+   },
+   "confidence_parts": {
+    "presence": 1.0,
+    "activity": 1.0,
+    "dominance": 0.806,
+    "type": 0.867,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "328bc90f9d0e7a3419244b5e230eb099a133bd9b0a6ff91660fbcd3ab4575b78",
+  "elapsed_s": 121.05,
+  "presence_refined": {
+   "instruments": {
+    "drums": {
+     "probability": 0.985,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.6,
+     "active_fraction": 0.744
+    },
+    "guitar": {
+     "probability": 0.992,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -5.0,
+     "active_fraction": 0.854
+    },
+    "piano": {
+     "probability": 0.976,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.0,
+     "active_fraction": 0.686
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.973,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.3,
+     "active_fraction": 0.846
+    },
+    "other": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -70.8,
+     "active_fraction": 0.0
+    },
+    "vocals": {
+     "probability": 0.969,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.7,
+     "active_fraction": 0.777
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 25.0,
+   "source_sha256": "328bc90f9d0e7a3419244b5e230eb099a133bd9b0a6ff91660fbcd3ab4575b78"
+  },
+  "cached": true
+ },
+ "noguitar/organ/mix.mp3": {
+  "instrument": "guitar",
+  "status": "not_detected",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "piano": "<path>",
+   "vocals": "<path>",
+   "drums": "<path>",
+   "other": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 26.89,
+  "confidence": 0.0,
+  "reliable": false,
+  "warnings": [
+   "Very little guitar was found in this recording; it may not be present."
+  ],
+  "metrics": {
+   "energy_share_db": -80.75,
+   "active_fraction": 0.0,
+   "dominance_active": 0.0,
+   "type_consistency": 0.0,
+   "overlap_with_other_stems": {},
+   "confidence_parts": {
+    "presence": 0.0,
+    "activity": 0.0,
+    "dominance": 0.0,
+    "type": 0.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "09f21b69ba932f17607eb59e1eced78a4ecbb6b31c334741a073e9f85a0fc46a",
+  "elapsed_s": 10.67,
+  "presence_refined": {
+   "instruments": {
+    "guitar": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -80.7,
+     "active_fraction": 0.0
+    },
+    "piano": {
+     "probability": 0.955,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.7,
+     "active_fraction": 0.541
+    },
+    "drums": {
+     "probability": 0.987,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.3,
+     "active_fraction": 0.541
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.965,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.0,
+     "active_fraction": 0.266
+    },
+    "vocals": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -96.6,
+     "active_fraction": 0.0
+    },
+    "other": {
+     "probability": 0.994,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.1,
+     "active_fraction": 0.548
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 26.9,
+   "source_sha256": "09f21b69ba932f17607eb59e1eced78a4ecbb6b31c334741a073e9f85a0fc46a"
+  },
+  "cached": false
+ },
+ "noguitar/strings/mix.mp3": {
+  "instrument": "guitar",
+  "status": "not_detected",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "piano": "<path>",
+   "vocals": "<path>",
+   "drums": "<path>",
+   "other": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 35.746,
+  "confidence": 0.15,
+  "reliable": false,
+  "warnings": [
+   "Very little guitar was found in this recording; it may not be present."
+  ],
+  "metrics": {
+   "energy_share_db": -74.87,
+   "active_fraction": 0.0,
+   "dominance_active": 0.0,
+   "type_consistency": 0.389,
+   "overlap_with_other_stems": {
+    "bass": 0.196,
+    "piano": 0.239,
+    "vocals": 0.0,
+    "drums": 0.107,
+    "other": 0.229
+   },
+   "confidence_parts": {
+    "presence": 0.0,
+    "activity": 0.0,
+    "dominance": 0.0,
+    "type": 0.0,
+    "separation": 1.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "0fc8a6f381c2633cd0580650f9f09497ac9776a86c1ebb9b3e504a08a42b0386",
+  "elapsed_s": 14.68,
+  "presence_refined": {
+   "instruments": {
+    "guitar": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -74.9,
+     "active_fraction": 0.0
+    },
+    "piano": {
+     "probability": 0.954,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.8,
+     "active_fraction": 0.537
+    },
+    "drums": {
+     "probability": 0.967,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.9,
+     "active_fraction": 0.363
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.985,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.7,
+     "active_fraction": 0.26
+    },
+    "vocals": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -91.4,
+     "active_fraction": 0.0
+    },
+    "other": {
+     "probability": 0.994,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.2,
+     "active_fraction": 0.549
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 35.7,
+   "source_sha256": "0fc8a6f381c2633cd0580650f9f09497ac9776a86c1ebb9b3e504a08a42b0386"
+  },
+  "cached": false
+ },
+ "noguitar/pad/mix.mp3": {
+  "instrument": "guitar",
+  "status": "not_detected",
+  "stem_wav": "<path>",
+  "residual_wav": "<path>",
+  "other_stems": {
+   "bass": "<path>",
+   "piano": "<path>",
+   "vocals": "<path>",
+   "drums": "<path>",
+   "other": "<path>"
+  },
+  "model": "BS-RoFormer SW (6 stems, via audio-separator)",
+  "quality": "standard",
+  "sample_rate": 44100,
+  "duration_s": 26.89,
+  "confidence": 0.0,
+  "reliable": false,
+  "warnings": [
+   "Very little guitar was found in this recording; it may not be present."
+  ],
+  "metrics": {
+   "energy_share_db": -84.13,
+   "active_fraction": 0.0,
+   "dominance_active": 0.0,
+   "type_consistency": 0.0,
+   "overlap_with_other_stems": {},
+   "confidence_parts": {
+    "presence": 0.0,
+    "activity": 0.0,
+    "dominance": 0.0,
+    "type": 0.0
+   }
+  },
+  "dominance_json": "<path>",
+  "source_sha256": "70f23a3fe9310a1f752c14e532b05791eb4e998f1d0f9c19c8751b1d63f49354",
+  "elapsed_s": 8.64,
+  "presence_refined": {
+   "instruments": {
+    "guitar": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -84.1,
+     "active_fraction": 0.0
+    },
+    "piano": {
+     "probability": 0.957,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -9.6,
+     "active_fraction": 0.541
+    },
+    "drums": {
+     "probability": 0.987,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -6.3,
+     "active_fraction": 0.539
+    }
+   },
+   "other_sources": {
+    "bass": {
+     "probability": 0.966,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -8.9,
+     "active_fraction": 0.265
+    },
+    "vocals": {
+     "probability": 0.0,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -98.1,
+     "active_fraction": 0.0
+    },
+    "other": {
+     "probability": 0.994,
+     "confidence": "high",
+     "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+     "energy_share_db": -4.1,
+     "active_fraction": 0.56
+    }
+   },
+   "method": "BS-RoFormer SW (6 stems, via audio-separator) full-length stem energy (heuristic mapping, not a trained classifier)",
+   "refined": true,
+   "excerpt_seconds_analyzed": 26.9,
+   "source_sha256": "70f23a3fe9310a1f752c14e532b05791eb4e998f1d0f9c19c8751b1d63f49354"
+  },
+  "cached": false
+ }
+}
