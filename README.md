@@ -1,13 +1,27 @@
 # MusiFind
 
-## Start here (Windows)
+## Start here
+
+| Computer | Double-click this file in the MusiFind folder |
+|---|---|
+| Windows | **`Start MusiFind.bat`** |
+| Mac (Apple Silicon, M1 or newer) | **`Start MusiFind.command`** |
+
+### Windows
 
 **Already have the MusiFind folder?** Open it (for example `C:\Projects\musifind`) and
 double-click **`Start MusiFind.bat`**. That is all. Your browser opens MusiFind when it is ready.
 
-Don't see `Start MusiFind.bat` in the folder? Your copy is older than the launcher. Click the
-folder's address bar, type `cmd`, press Enter, and in the window that opens type `git pull`
-and press Enter. The file then appears.
+Don't see `Start MusiFind.bat` in the folder? Your copy is on an older branch, not on the
+normal version (`main`). Click the folder's address bar, type `cmd`, press Enter, and in the
+window that opens type these two lines, pressing Enter after each:
+
+```
+git checkout main
+git pull
+```
+
+The file then appears. From then on the launcher keeps you on `main` and up to date by itself.
 
 The launcher does every step for you, in plain words:
 
@@ -47,7 +61,32 @@ Extra options, for when you need them (run these from PowerShell inside the Musi
 | `.\"Start MusiFind.bat" -Cpu` | Installs and uses the CPU version (also `-Gpu`, `-Amd`, `-DirectML`); remembered afterwards |
 | `.\"Start MusiFind.bat" -Port 8001` | Uses another port |
 
-On macOS or Linux, follow **Setup (macOS / Linux)** below.
+### Mac
+
+**Get it** (one time). Open Terminal (press Cmd+Space, type *Terminal*, press Enter) and run:
+
+```bash
+git clone https://github.com/HaywireName/musifind.git ~/musifind
+open ~/musifind
+```
+
+If the Mac asks to install the "command line developer tools", click **Install**, wait, then run
+the two lines again.
+
+**Start it:** double-click **`Start MusiFind.command`** in the folder that opens. It does the same
+four steps as on Windows: it checks for Python 3.12, Node.js, FFmpeg and Git (offering to install
+them with [Homebrew](https://brew.sh)), offers updates, runs the setup only when needed, starts
+MusiFind and opens your browser. Keep the Terminal window open while you use MusiFind; close it
+to stop. The first time it offers to put a **MusiFind** shortcut on your desktop.
+
+If the Mac says the file "cannot be opened because it is from an unidentified developer",
+right-click it, choose **Open**, then **Open** again. It only asks once.
+
+Options (in Terminal, inside the MusiFind folder): `./"Start MusiFind.command" --setup` runs
+the setup again, `--no-update` skips the update check, `--port 8001` uses another port.
+
+MusiFind uses the Mac's GPU (Apple MPS) automatically. Intel Macs are not supported, because
+PyTorch is no longer released for them. The same launcher also works on Linux.
 
 ## What it is
 
@@ -127,6 +166,9 @@ NVIDIA machines (`pip install torch torchaudio --index-url https://download.pyto
 `$env:MUSIFIND_PIPELINE_PATH = "..\packages"` and `$env:MUSIFIND_FRONTEND_DIST = "..\frontend\dist"`.
 
 ## Setup (macOS / Linux)
+
+The easy way on a Mac is **Start here** above (`Start MusiFind.command` runs `scripts/setup-mac.sh`
+for you). The steps below are the same thing by hand.
 
 Install the system tools first. On macOS with Homebrew: `brew install python@3.12 node ffmpeg`.
 On Ubuntu/Debian: `sudo apt install python3.12 python3.12-venv nodejs npm ffmpeg` (use Node 20+).

@@ -164,6 +164,31 @@ if ($NoUpdate) {
     if ($LASTEXITCODE -ne 0) {
         Warn "Could not reach GitHub (no internet?). Starting the version you have."
     } else {
+        # The normal version of MusiFind is the "main" branch. A copy on another branch (for
+        # example an old work branch that was the default when it was cloned) never gets updates.
+        & git rev-parse --verify --quiet origin/main 2>$null | Out-Null
+        $hasMain = ($LASTEXITCODE -eq 0)
+        if ($hasMain -and $branch -ne "main") {
+            $shown = if ($branch -eq "HEAD") { "a fixed older version" } else { "the branch '$branch'" }
+            Warn "This copy is on $shown, not on the normal version ('main'), so it misses updates."
+            if ($Update -or (Ask-YesNo "Switch to the normal version now? (recommended)")) {
+                & git checkout --quiet main
+                if ($LASTEXITCODE -ne 0) {
+                    Warn "Could not switch, usually because files in this folder were edited."
+                    Say  "       To see what was changed, run:  git status"
+                    Say  "       To keep your edits aside and switch anyway, run:  git stash   then   git checkout main"
+                } else {
+                    Good "Switched to the normal version. Restarting the launcher."
+                    $pass = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", (Join-Path $Root "scripts\start-windows.ps1"), "-Port", $Port)
+                    foreach ($s in "Update", "Setup", "Cpu", "Gpu", "Amd", "DirectML") {
+                        if ((Get-Variable $s -ValueOnly).IsPresent) { $pass += "-$s" }
+                    }
+                    & powershell.exe @pass
+                    exit $LASTEXITCODE
+                }
+            }
+            $branch = (& git rev-parse --abbrev-ref HEAD 2>$null)
+        }
         $upstream = (& git rev-parse --abbrev-ref --symbolic-full-name "@{u}" 2>$null)
         if ($branch -eq "HEAD") {
             Warn "This folder is set to one fixed older version, so it cannot update."
