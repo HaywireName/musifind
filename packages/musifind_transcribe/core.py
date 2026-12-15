@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 import soundfile as sf
 
-from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, drum_grid
+from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, drum_grid, drum_meter
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -451,6 +451,11 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     if instrument == "drums":
         for e in events:
             e.offset = e.onset
+        # --- drum_meter: tempo level and bar 1 from the groove (backbeat, kick on 1)
+        new_grid, new_tempo, dm_info = drum_meter.choose(events, grid, tempo, bpb)
+        result["drum_meter"] = dm_info
+        if new_grid is not None:
+            grid, tempo, phase_ext = new_grid, new_tempo, 0
     bar0 = rhythm.quantize(events, grid, phase_ext, get_end=(instrument != "drums"),
                            beats_per_bar=bpb)
     margin = round(float(margin), 3)
