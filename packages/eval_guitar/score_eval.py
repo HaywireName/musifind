@@ -45,7 +45,10 @@ TRUE_BEATS = {"on": False, "beats": None}
 
 def _quantize_spy(events, grid, phase, *a, **k):
     bar0, info = _orig_quantize(events, grid, phase, *a, **k)
-    _CAP["grid"], _CAP["bar0"] = np.asarray(grid, dtype=float), bar0
+    # the quantizer may calibrate a constant offset of the grid; the written beats are then
+    # at grid + offset in the audio
+    _CAP["grid"] = np.asarray(grid, dtype=float) + float(info.get("grid_offset_s", 0.0))
+    _CAP["bar0"] = bar0
     return bar0, info
 
 
@@ -80,7 +83,9 @@ def same_signature(a, b):
 
 
 def _iv(ns, on, off):
-    return np.array([[n[on], max(n[off], n[on] + 0.02)] for n in ns])
+    # +10 s on both sides: a note written on a beat just before 0 s maps to a negative time,
+    # which mir_eval rejects; a constant shift does not change any matching
+    return np.array([[n[on] + 10.0, max(n[off], n[on] + 0.02) + 10.0] for n in ns])
 
 
 def f1(ref, est, offsets=False):
