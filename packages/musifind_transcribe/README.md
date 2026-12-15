@@ -14,7 +14,7 @@ res = transcribe("guitar" | "piano" | "drums",
 ```
 
 Returns a dict: `instrument, is_simulated (always False), source, engine, tempo_bpm, time_signature, key,
-notes, drum_events, pedal, removed, musicxml, musicxml_tab (guitar only), overall_harmony (None for now),
+notes, drum_events, pedal, removed, musicxml, musicxml_tab (guitar only), overall_harmony (song key, key changes, chords),
 warnings, guesses, summary`. Raises `TranscriptionError(user_message, code=...)` instead of returning
 a made-up score (silent stem, too few notes, missing file).
 
@@ -24,6 +24,23 @@ a made-up score (silent stem, too few notes, missing file).
 | Guitar | Spotify Basic Pitch 0.4 (ONNX, Apache-2.0) | polyphonic; notes below E2 / above E6 dropped as leakage |
 | Piano | Transkun 2.0 (MIT, weights ship in the pip package) | notes, velocity, sustain pedal |
 | Drums | ADTOF Frame-RNN (Zehren et al. 2023), PyTorch port xavriley/ADTOF-pytorch (pinned commit) | kick, snare, tom, hi-hat, cymbal. Crash/ride and open/closed hi-hat are not split. The repo has **no license file**, so check before commercial use. Falls back to a labelled heuristic if not installed |
+
+## Shared musical context (one analysis per song)
+`context.analyze(mix_wav, cache_dir)` reads the **full mix once** and returns a `MusicalContext`: beats, downbeats,
+tempo, meter, key (plus key changes) and chords. Every instrument uses the same one, so guitar, piano and drum
+scores agree on tempo, bar lines and key signature. `transcribe(..., context=ctx)` takes it; without it,
+`transcribe` computes it from `mix_wav` and caches it as `context-v1-<hash>.json` next to the mix.
+Theory helpers for per-instrument cleanup: `ctx.chord_at(t)`, `ctx.key_at(t)`, `ctx.pc_prior(t0, t1)`,
+`ctx.note_prior(pitch, t0, t1)`, `ctx.metric_weight(t)` (see the docstring in `context.py`).
+
+* Key: read from the chords the way a musician would (diatonic fit, which chord is home, first and
+  last chord, cadences), plus a small pitch-profile term. Key changes come from the same score over
+  a sliding window with a switching penalty.
+* Chords (`chords.py`): beat-synchronous chroma, 108 chord templates plus no-chord, bass for the
+  root, Viterbi smoothing with a key prior and bar-aware change points.
+* Beats (`beats.py`): multi-candidate tempo / phase tracker that avoids 4/3 and 3/2 tempo errors.
+* Accuracy is measured with `packages/eval_context/run_eval.py` (real GuitarSet recordings +
+  synthetic songs with exact truth).
 
 ## Score generation
 * Beat tracking (librosa) on the mix, then notes snapped to a 16th grid **relative to the tracked beats** (copes with drift).
