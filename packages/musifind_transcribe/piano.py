@@ -16,7 +16,7 @@ Stages (each replaceable on its own):
 """
 from __future__ import annotations
 
-from . import rhythm, keys, musicxml, pquant
+from . import rhythm, musicxml, pquant, spelling
 from .musicxml import Head, LOW_CONF_COLOR
 
 LOW_CONF = 0.4
@@ -43,12 +43,10 @@ def durations(notes, bpb, beat_div):
     pquant.durations(notes, beat_div)
 
 
-def key_and_spelling(notes, bpb):
-    """Stage 3. Returns key dict; sets n.spelled = (step, alter, octave) on every note."""
-    key = keys.estimate_key(notes)
-    for n in notes:
-        n.spelled = keys.spell(n.pitch, key["fifths"])
-    return key
+def key_and_spelling(notes, bpb, context=None):
+    """Stage 3. Returns key dict; sets n.spelled = (step, alter, octave) on every note.
+    Local keys + line-of-fifths spelling, see spelling.py."""
+    return spelling.key_and_spelling(notes, bpb, context=context)
 
 
 def split_staves(notes, bpb):
