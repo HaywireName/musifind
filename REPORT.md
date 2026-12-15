@@ -115,8 +115,9 @@ instrument, which is an upper bound without separation error.
   for the piano transcription.
 
 ### Known limitations
-- Guitar precision is the weakest point (0.43–0.69). Basic Pitch adds harmonic and extra notes on
-  strums and arpeggios. Note lengths are unreliable (onset+offset F1 0.23–0.34).
+- Guitar: since Dec 15 the guitar engine is a dedicated guitar model (Riley et al. 2024), with Basic
+  Pitch as the fallback. Note F1 on real recordings is now 0.88 to 0.92, up from 0.74 to 0.78; see
+  `packages/eval_guitar/README.md`. Note lengths are still weaker (onset+offset F1 about 0.57 to 0.77 on real guitar).
 - Bends, slides, hammer-ons, vibrato and palm mutes are not detected, and the UI says so.
 - Drums: crash vs ride, open vs closed hi-hat and tom pitch are not distinguished. Quiet
   hits under loud cymbals can be lost after separation (waltz snare).

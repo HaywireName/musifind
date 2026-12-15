@@ -64,14 +64,26 @@ F1 (onset within 50 ms, correct pitch):
 
 Strummed comping loses about 0.01 F1: fewer wrong notes, but also a few missed quiet chord tones.
 `mode="sensitive"` keeps the old settings for anyone who wants more recall.
-Per-track numbers are in `transcription_before.json` / `transcription_after.json`.
+Per-track numbers are in `transcription_before.json` / `transcription_after_basic_pitch_tuned.json`.
 
-## What would move guitar accuracy further
+## Finding 4: a dedicated guitar transcriber beats Basic Pitch everywhere
 
-The next real gain is a better guitar transcriber. Riley et al. 2024 ("High-Resolution Guitar
-Transcription via Domain Adaptation", MIT weights on Hugging Face `xavriley/midi-transcription-models`)
-reports 87.3 onset F1 zero-shot on GuitarSet, against Basic Pitch's 79.0 (supervised) in the same paper.
-It has not been tested here yet: installing it needs a dependency from GitHub, which is waiting on approval.
+Riley et al. 2024 ("High-Resolution Guitar Transcription via Domain Adaptation") has MIT weights on
+Hugging Face (`xavriley/midi-transcription-models`, `guitar-fl.pth`, ~100 MB). It was trained without
+GuitarSet, so the GuitarSet numbers are zero-shot. It is now the guitar engine whenever it is installed.
+Basic Pitch (with the settings above) is the fallback.
+
+Full `transcribe()`, mean note F1. Columns: original Basic Pitch / tuned Basic Pitch / guitar model:
+
+| Set | F1 | Precision | Recall | F1 with offsets |
+|---|---|---|---|---|
+| Real mixes, isolated stem (4) | 0.735 / 0.771 / **0.885** | 0.72 / 0.84 / **0.93** | 0.79 / 0.74 / **0.85** | 0.48 / 0.52 / **0.67** |
+| Synthetic songs (3) | 0.665 / 0.854 / **0.976** | 0.53 / 0.81 / **1.00** | 0.93 / 0.93 / **0.96** | 0.28 / 0.25 / 0.27 |
+| Held-out GuitarSet comping (8) | 0.754 / 0.744 / **0.880** | 0.76 / 0.88 / **0.90** | 0.76 / 0.65 / **0.87** | 0.49 / 0.46 / **0.57** |
+| Held-out GuitarSet solo (8) | 0.775 / 0.847 / **0.920** | 0.68 / 0.83 / **0.94** | 0.91 / 0.88 / **0.90** | 0.62 / 0.69 / **0.77** |
+
+Speed on a 4-core CPU: about 7 to 11 s per 25 s clip (Basic Pitch takes about 2 s). It uses CUDA when available.
+Per-track numbers are in `transcription_after_guitar_model.json`.
 
 Caveats: 4 real mixes and 3 synthetic songs is a small test set. GuitarSet is jazz, funk, bossa nova,
 rock, and singer-songwriter on one acoustic guitar. Distorted electric guitar is not covered by any real test yet.

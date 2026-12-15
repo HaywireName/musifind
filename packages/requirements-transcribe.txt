@@ -17,3 +17,7 @@ soxr
 # for tests only: mir_eval
 # drum model (no PyPI release, no license file in the repo; see README):
 adtof-pytorch @ git+https://github.com/xavriley/ADTOF-pytorch@85c192e78f716ea0b111cc8a5ee4a8f6a3a4f8a9
+# guitar model (Riley et al. 2024, MIT weights downloaded from Hugging Face on first use;
+# runner is xavriley's fork of Kong's piano_transcription_inference). Without it, guitar falls back to Basic Pitch.
+torchlibrosa==0.1.0
+piano-transcription-inference @ git+https://github.com/xavriley/piano_transcription_inference@7568dc7f78b625e40cf9776e2806d164006610e3
