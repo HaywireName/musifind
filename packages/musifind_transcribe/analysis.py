@@ -13,6 +13,8 @@ from .context import MusicalContext, PC_NAMES
 
 SR = 22050
 HOP = 512
+import os as _os
+FAST_HPSS = _os.environ.get("MUSIFIND_SLOW_HPSS") != "1"
 
 
 def _progress(cb, frac, msg):
@@ -32,13 +34,26 @@ class Features:
         self.y, self.sr, self.hop = y, sr, HOP
         self.duration = len(y) / sr
         self.onset_env = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP)
-        y_h = librosa.effects.harmonic(y, margin=2.0)
-        self.chroma = librosa.feature.chroma_cqt(y=y_h, sr=sr, hop_length=HOP, n_octaves=6,
-                                                 bins_per_octave=36)
-        # bass chroma: lowest two octaves only (root / inversion evidence)
-        self.bass_chroma = librosa.feature.chroma_cqt(y=y_h, sr=sr, hop_length=HOP,
-                                                      fmin=librosa.note_to_hz("E1"), n_octaves=2,
-                                                      bins_per_octave=36)
+        if FAST_HPSS:
+            # Harmonic/percussive split on the CQT (216 bins) instead of the STFT (1025 bins):
+            # same idea, ~8x cheaper. Bass chroma reuses the low CQT bins.
+            fmin = librosa.note_to_hz("C1")
+            C = np.abs(librosa.cqt(y, sr=sr, hop_length=HOP, fmin=fmin, n_bins=36 * 7,
+                                   bins_per_octave=36))
+            H, _ = librosa.decompose.hpss(C, margin=2.0, kernel_size=(17, 17))
+            self.chroma = librosa.feature.chroma_cqt(C=H[: 36 * 6], sr=sr, hop_length=HOP,
+                                                     fmin=fmin, bins_per_octave=36)
+            lo = 36 * 4 // 12        # E1 is 4 semitones above C1
+            self.bass_chroma = librosa.feature.chroma_cqt(C=H[lo: lo + 72], sr=sr, hop_length=HOP,
+                                                          fmin=librosa.note_to_hz("E1"),
+                                                          bins_per_octave=36)
+        else:
+            y_h = librosa.effects.harmonic(y, margin=2.0)
+            self.chroma = librosa.feature.chroma_cqt(y=y_h, sr=sr, hop_length=HOP, n_octaves=6,
+                                                     bins_per_octave=36)
+            self.bass_chroma = librosa.feature.chroma_cqt(y=y_h, sr=sr, hop_length=HOP,
+                                                          fmin=librosa.note_to_hz("E1"), n_octaves=2,
+                                                          bins_per_octave=36)
         self.low_onset = librosa.onset.onset_strength(y=y, sr=sr, hop_length=HOP, fmax=180, n_mels=32)
         self.times = librosa.frames_to_time(np.arange(self.chroma.shape[1]), sr=sr, hop_length=HOP)
 
@@ -121,21 +136,34 @@ def estimate_chords(F: Features, beats, key):
 
 
 # ---------------------------------------------------------------------------- driver
+def _stage(module, name, default):
+    """Use the improved stage from its own module when present (beats.py, keyest.py, ...)."""
+    try:
+        mod = __import__(f"{__package__}.{module}", fromlist=[name])
+        return getattr(mod, name)
+    except (ImportError, AttributeError):
+        return default
+
+
 def analyze_audio(path: str, progress=None) -> MusicalContext:
     _progress(progress, 0.0, "Analysing the whole song")
     F = Features(path)
-    beats, tempo, info = track_beats(F)
+    beats, tempo, info = _stage("beats", "track_beats", track_beats)(F)
     _progress(progress, 0.3, "Finding bar lines")
-    bpb, downbeats, meter = meter_and_downbeats(F, beats)
+    bpb, downbeats, meter = _stage("beats", "meter_and_downbeats", meter_and_downbeats)(F, beats)
     _progress(progress, 0.5, "Finding the key")
-    key, key_segments = estimate_key(F)
+    try:
+        from . import keyest
+        key, key_segments = keyest.estimate_key(F, beats)
+        info["key_method"] = "chord-based (diatonic fit, tonic chord, cadences) + chroma profile"
+    except ImportError:
+        key, key_segments = estimate_key(F)
     _progress(progress, 0.7, "Finding chords")
     try:
         chords = estimate_chords(F, beats, key)
     except ImportError:
         chords = []
-    info.update({"meter_method": "chroma novelty + low-end accents",
-                 "key_method": "Temperley profiles on harmonic chroma + bass"})
+    info.setdefault("key_method", "Temperley profiles on harmonic chroma + bass")
     _progress(progress, 1.0, "Song analysed")
     return MusicalContext(beats=beats, downbeats=downbeats, tempo_bpm=tempo, beats_per_bar=bpb,
                           meter=meter, key=key, key_segments=key_segments, chords=chords,

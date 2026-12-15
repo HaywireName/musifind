@@ -3,7 +3,10 @@
 Contract (agreed with the web-app thread):
 
     transcribe(instrument, isolation, mix_wav=None, progress=None, mode="standard",
-               out_dir=None) -> dict
+               out_dir=None, context=None, context_cache_dir=None) -> dict
+
+context: a context.MusicalContext (or its to_dict()) shared by all instruments of a song.
+When None it is computed from mix_wav (cached next to the mix), so callers need no change.
 
 Raises TranscriptionError(user_message) when the result would be unreliable, rather
 than returning a plausible-looking but invented score.
@@ -19,6 +22,7 @@ import numpy as np
 import soundfile as sf
 
 from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml
+from . import context as context_mod
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -303,7 +307,8 @@ DRUM_NAMES = {"kick": "Bass Drum", "snare": "Snare", "tom_high": "High Tom", "to
 # --------------------------------------------------------------------------- main entry
 def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
                progress: Optional[Callable[[float, str], None]] = None,
-               mode: str = "standard", out_dir: Optional[str] = None) -> dict:
+               mode: str = "standard", out_dir: Optional[str] = None,
+               context=None, context_cache_dir: Optional[str] = None) -> dict:
     instrument = instrument.lower()
     if instrument not in INSTRUMENTS:
         raise ValueError(f"instrument must be one of {INSTRUMENTS}")
@@ -414,30 +419,40 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
             f"in the isolated track to write a trustworthy score.",
             detail=f"{len(events)} events kept, removed={dict(removed)}", code="too_few_events")
 
-    # ---------------------------------------------------------------- 2. rhythm
+    # ---------------------------------------------------------------- 2. rhythm (shared context)
     _progress(progress, 0.55, "Finding tempo and bar lines")
+    # Tempo, bar lines, meter, key and chords come from ONE analysis of the full mix
+    # (context.analyze, cached per song), so every instrument's score agrees on them.
     beat_src = mix_wav if (mix_wav and os.path.exists(mix_wav)) else stem
-    beats, tempo, duration, binfo = rhythm.track_beats(beat_src)
-    binfo["used_for"] = "timing grid only (no notes are taken from this audio)"
-    if "fallback" in binfo:
+    if context is None:
+        cache = context_cache_dir or os.path.dirname(os.path.abspath(beat_src))
+        try:
+            context = context_mod.analyze(beat_src, cache_dir=cache)
+        except OSError:
+            context = context_mod.analyze(beat_src)
+    elif isinstance(context, dict):
+        context = context_mod.MusicalContext.from_dict(context)
+    ctx = context
+    beats, tempo = np.asarray(ctx.beats, float), float(ctx.tempo_bpm)
+    binfo = {"method": ctx.info.get("beat_method", "shared song analysis"), "audio": beat_src,
+             "used_for": "timing grid only (no notes are taken from this audio)"}
+    if "beat_fallback" in ctx.info or len(beats) < 4:
         warnings.append("No steady beat was found, so a fixed 120 BPM grid was used; rhythms may be off.")
+        if len(beats) < 4:
+            beats = np.arange(0, ctx.duration + 1, 0.5)
+            tempo = 120.0
     t_end = max((getattr(e, "offset", e.onset) for e in events), default=0) + 1
     grid = rhythm.extend_grid(beats, min(e.onset for e in events) - 6.0, t_end)
-    # Downbeat + meter from audio evidence (chroma change + low-end accents). The mix
-    # is best for this; it is only used for *where bar lines go*, never for notes.
-    bpb, phase, margin, meter_margin, scores = 4, 0, 0.0, 0.0, None
-    try:
-        scores = rhythm.beat_features(beat_src, beats)
-        bpb, phase, margin, meter_margin = rhythm.choose_meter_and_phase(scores)
-    except Exception as ex:  # pragma: no cover - fall back to event accents
-        binfo["downbeat_error"] = str(ex)
+    bpb = int(ctx.beats_per_bar)
+    meter = ctx.meter or {}
+    margin = float(meter.get("downbeat_confidence", 0.0))
+    meter_margin = float(meter.get("confidence", 0.0))
+    phase = ctx.downbeat_phase_on(beats)
+    num, den = int(meter.get("numerator", bpb)), int(meter.get("denominator", 4))
     if meter_margin < 0.3:
-        if bpb != 4:
-            bpb = 4
-            phase = int(np.argmax([scores[p::4].mean() for p in range(4)])) if scores is not None else 0
-        guesses.append("Time signature 4/4 is a guess; the recording did not clearly show the meter.")
+        guesses.append(f"Time signature {num}/{den} is a guess; the recording did not clearly show the meter.")
     else:
-        guesses.append(f"Time signature {bpb}/4 was detected from the audio (only 4/4 and 3/4 are considered).")
+        guesses.append(f"Time signature {num}/{den} was detected from the audio.")
     if margin < 0.3:
         guesses.append("Bar 1's position is a low-confidence guess; bar lines may be shifted by a beat or two.")
     if beat_src == stem:
@@ -476,7 +491,11 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
             guesses.append("String and fret choices are a playable suggestion; other positions "
                            "are often possible.")
             warnings.append("Bends, slides, hammer-ons, vibrato and muted notes are not detected yet.")
-        key = keys.estimate_key(notes)
+        key = dict(ctx.key)   # one key signature for every instrument, from the whole song
+        if len(ctx.key_segments) > 1:
+            changes = ", ".join(f"{k['name']} from {k['start']:.0f}s" for k in ctx.key_segments[1:])
+            guesses.append(f"The song seems to change key ({changes}); the score keeps one key "
+                           f"signature ({key['name']}) and spells notes with accidentals.")
         if key["confidence"] < 0.3:
             guesses.append(f"Key signature ({key['name']}) is a low-confidence estimate.")
         result["key"] = key
@@ -491,7 +510,13 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
         events = notes
 
     result["removed"] = dict(removed)
-    result["overall_harmony"] = None  # not implemented: would come from the full mix, kept separate
+    # song-level harmony from the full mix (same for every instrument)
+    result["overall_harmony"] = {"key": ctx.key, "key_segments": ctx.key_segments,
+                                 "chords": [{k: c[k] for k in ("start", "end", "label", "confidence")}
+                                            for c in ctx.chords],
+                                 "method": ctx.info.get("key_method")}
+    result["context"] = {"tempo_bpm": round(float(ctx.tempo_bpm), 2), "meter": ctx.meter,
+                         "beats_per_bar": ctx.beats_per_bar, "key": ctx.key}
     result["warnings"] = warnings
     result["guesses"] = guesses
     n_low = sum(1 for e in events if e.confidence < LOW_CONF)
