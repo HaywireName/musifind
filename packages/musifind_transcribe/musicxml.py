@@ -36,6 +36,7 @@ class Head:
     fret: int | None = None
     color: str | None = None
     low_conf: bool = False              # drawn with parentheses (and colour)
+    spelled: tuple | None = None        # (step, alter, octave) chosen upstream; else key default
 
 
 @dataclass
@@ -134,6 +135,12 @@ class _Writer:
         self.lines.append(s)
 
 
+def _spelling(head, alters):
+    if head.spelled is not None:
+        return head.spelled
+    return spell(head.pitch, 0 if alters is None else alters["_fifths"])
+
+
 def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_stop,
               acc_state, alters, stem, is_tab):
     o = []
@@ -142,7 +149,7 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
     if chord_flag:
         o.append("<chord/>")
     if head.pitch is not None:
-        step, alter, octave = spell(head.pitch, 0 if alters is None else alters["_fifths"])
+        step, alter, octave = _spelling(head, alters)
         o.append(f"<pitch><step>{step}</step>" + (f"<alter>{alter}</alter>" if alter else "")
                  + f"<octave>{octave}</octave></pitch>")
     else:
@@ -161,11 +168,11 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
     o.append(f"<type>{t}</type>" + "<dot/>" * dots)
     # accidental display (standard notation only)
     if head.pitch is not None and not is_tab and not tie_stop:
-        step, alter, octave = spell(head.pitch, alters["_fifths"])
+        step, alter, octave = _spelling(head, alters)
         key = (step, octave)
         current = acc_state.get(key, alters[step])
         if current != alter:
-            name = {1: "sharp", -1: "flat", 0: "natural"}[alter]
+            name = {2: "double-sharp", 1: "sharp", -1: "flat", -2: "flat-flat", 0: "natural"}[alter]
             o.append(f"<accidental>{name}</accidental>")
             acc_state[key] = alter
     if stem and not is_tab:

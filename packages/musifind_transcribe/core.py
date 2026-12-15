@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 import soundfile as sf
 
-from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml
+from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, piano
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -464,6 +464,23 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     files = {}
     if instrument == "drums":
         result.update(_drums_score(events, tempo, stem, removed, warnings, bpb))
+    elif instrument == "piano":
+        pres = piano.notate(events, grid, phase_ext, bpb, tempo, pedal=pedal,
+                            source_note=f"Transcribed only from the isolated piano stem: "
+                                        f"{os.path.basename(stem)}")
+        notes = pres["notes"]
+        result["beat_tracking"]["bar1_time"] = rhythm.bar0_time(grid, pres["bar0"])
+        key = pres["key"]
+        if key["confidence"] < 0.3:
+            guesses.append(f"Key signature ({key['name']}) is a low-confidence estimate.")
+        guesses += pres.get("guesses", [])
+        result["key"] = key
+        result.update(musicxml=pres["musicxml"], musicxml_tab=None,
+                      notation_report=pres["notation_report"], hand_split=pres["hand_split"])
+        result["notes"] = [_note_dict(n, instrument) for n in notes]
+        result["drum_events"] = []
+        result["pedal"] = pedal
+        events = notes
     else:
         notes = _merge_overlaps(events)
         if instrument == "guitar":
