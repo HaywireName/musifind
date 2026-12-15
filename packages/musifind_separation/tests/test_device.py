@@ -64,3 +64,25 @@ def test_directml_failure_falls_back_to_cpu(monkeypatch):
     assert set(stems) == set(roformer.SOURCES)
     assert calls == ["directml", "cpu"]
     assert D.device() == "cpu"
+
+
+def test_cpu_auto_precision_follows_native_bf16(monkeypatch):
+    monkeypatch.setenv("MUSIFIND_DEVICE", "cpu")
+    monkeypatch.setattr(D, "cpu_native_bf16", lambda: True)
+    assert D.precision() == "bf16"
+    monkeypatch.setattr(D, "cpu_native_bf16", lambda: False)
+    assert D.precision() == "fp32"
+    monkeypatch.setenv("MUSIFIND_PRECISION", "bf16")
+    assert D.precision() == "bf16"  # explicit request is honoured on the CPU
+    monkeypatch.setenv("MUSIFIND_PRECISION", "fp32")
+    monkeypatch.setattr(D, "cpu_native_bf16", lambda: True)
+    assert D.precision() == "fp32"
+
+
+def test_bf16_never_used_on_gpu(monkeypatch):
+    monkeypatch.setenv("MUSIFIND_DEVICE", "directml")
+    monkeypatch.setattr(D, "_directml_available", lambda: True)
+    monkeypatch.setattr(D, "cpu_native_bf16", lambda: True)
+    assert D.precision() == "fp32"
+    monkeypatch.setenv("MUSIFIND_PRECISION", "bf16")
+    assert D.precision() == "fp32"
