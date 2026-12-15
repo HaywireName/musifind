@@ -22,10 +22,20 @@ announcing wait times.
   else changes. On Windows that is AMD's own PyTorch 2.9 for ROCm 7.2.1: Windows 11, Python 3.12,
   Adrenalin driver 26.2.2+, and a card on AMD's list (RX 9070 / 9070 XT / 9060 XT, AI PRO R9700,
   RX 7900 XTX, PRO W7900, RX 7700). `scripts\setup-windows.ps1` detects a Radeon and installs it
-  (`-Amd` forces it). Older Radeons (RX 6000 and earlier) are not supported by it and fall back to
-  the CPU. On Linux use the ROCm wheels from https://pytorch.org/get-started/locally/. Use
+  (`-Amd` forces it). Older Radeons (RX 6000 and earlier) are not supported by it and use
+  DirectML (below). On Linux use the ROCm wheels from https://pytorch.org/get-started/locally/. Use
   `requirements.txt` (not `requirements-gpu.txt`) on AMD: the separation models run in PyTorch, and
   onnxruntime-gpu is NVIDIA-only.
+* **DirectML (experimental, Windows):** for DirectX 12 GPUs that neither CUDA nor ROCm supports,
+  such as the Radeon RX 6000 series or Intel Arc. It uses `requirements-directml.txt`, with
+  Microsoft's torch-directml, whose last release (2024) pins PyTorch 2.4.1. The separation results
+  on PyTorch 2.4.1 matched the newer versions exactly on the test song (guitar SDR 10.56 dB both
+  ways). Only the RoFormer transformer runs on the GPU. Its STFT and the Demucs models run on the
+  CPU, and precision stays fp32, so the speedup is smaller than with CUDA and **has not been
+  measured**. Run `python -m musifind_separation.benchmark song.mp3 --compare-cpu` to see whether it
+  actually beats the CPU on your card. If DirectML fails while loading or during a job, separation
+  logs it and switches to the CPU for the rest of the process. `MUSIFIND_DEVICE=cpu` turns it off.
+  Not for production servers.
 
 ## Install (GPU variants)
 
@@ -57,7 +67,7 @@ What uses the GPU:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `MUSIFIND_DEVICE` | `auto` | `cuda`, `mps` or `cpu` to force a device. `cuda` fails loudly if the GPU is unusable instead of silently using the CPU. |
+| `MUSIFIND_DEVICE` | `auto` | `cuda` (also AMD ROCm), `mps`, `directml` or `cpu` to force a device. `cuda` fails loudly if the GPU is unusable instead of silently using the CPU. |
 | `MUSIFIND_PRECISION` | `auto` | `auto` uses `autocast` on CUDA and `fp32` elsewhere. `autocast` runs the large matrix products in half precision and keeps the sensitive parts (STFT, normalization, softmax) in fp32. `fp16` converts the whole RoFormer to half precision, which is the fastest option and changes the numbers the most. `fp32` is the exact reference. |
 | `MUSIFIND_TORCH_COMPILE` | `0` | `1` compiles the RoFormer blocks with `torch.compile`. Linux only, because Windows has no official Triton. It adds a warm-up of a minute or more when the worker starts. |
 

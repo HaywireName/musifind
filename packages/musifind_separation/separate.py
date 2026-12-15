@@ -48,8 +48,10 @@ _model_lock = threading.Lock()
 
 
 def _device():
+    """Device for Demucs. DirectML cannot run its complex-valued STFT, so it uses the CPU there."""
     from .device import device
-    return device()
+    d = device()
+    return "cpu" if d == "directml" else d
 
 
 def get_model(name: str, sub: int | None = None):
