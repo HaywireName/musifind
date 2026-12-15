@@ -8,6 +8,16 @@ State changes are persisted to disk and pushed to subscribers (server-sent event
 Job lifecycle:  queued -> separating -> transcribing -> rendering -> completed
                 (any stage) -> failed
 Upload lifecycle: uploaded -> analyzing -> ready | analysis_failed
+
+Speed (separation is ~95% of the wait on a CPU):
+  * prefetch: once an upload is analyzed and the worker is idle, a background thread
+    starts separating it. One BS-RoFormer run gives every stem, so when the user picks
+    an instrument the job joins that run instead of starting from zero. A prefetch is
+    cancelled (between chunks) as soon as other work needs the processor.
+  * early preview: while separation runs, the part of the song finished so far is
+    transcribed and stored as a preview result (first after ~30 s of audio, then every
+    ~60 s), so the user can start reading the score long before the whole song is done.
+    `preview_until_s` on the job says how far the preview reaches.
 """
 from __future__ import annotations
 
@@ -21,6 +31,7 @@ import traceback
 from typing import Any
 
 from . import audio, pipeline, store
+from .config import settings
 
 log = logging.getLogger("musifind.jobs")
 
@@ -39,6 +50,10 @@ def result_key(instrument: str, mode: str, quality: str) -> str:
     return f"{instrument}-{mode}-{quality}"
 
 
+def preview_key(key: str) -> str:
+    return f"{key}-preview"
+
+
 class JobManager:
     def __init__(self) -> None:
         self._q: queue.PriorityQueue = queue.PriorityQueue()
@@ -49,6 +64,12 @@ class JobManager:
         self._active: set[str] = set()  # upload ids with queued/running work
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        self._job_lock = threading.RLock()  # job dicts are updated from the worker and preview threads
+        self._busy = False  # the worker is running a queue item
+        # Background prefetch: {"upload_id", "cancel": Event, "thread"} or None
+        self._prefetch: dict | None = None
+        # Transcription models are shared; previews and final runs take turns.
+        self._transcribe_lock = threading.Lock()
 
     # ---- lifecycle ---------------------------------------------------------------
     def start(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -138,6 +159,7 @@ class JobManager:
             if item is None:
                 break
             kind, upload_id, job_id = item
+            self._busy = True
             try:
                 if kind == "analyze":
                     self._analyze(upload_id)
@@ -146,12 +168,54 @@ class JobManager:
             except Exception:  # noqa: BLE001 - the worker must survive any job
                 log.error("worker crashed on %s %s\n%s", kind, upload_id, traceback.format_exc())
             finally:
+                self._busy = False
                 with self._lock:
                     still = any(
                         it and it[1] == upload_id for _, _, it in list(self._q.queue)
                     )
                     if not still:
                         self._active.discard(upload_id)
+            if kind == "analyze" and self._q.empty():
+                self._start_prefetch(upload_id)
+
+    # ---- prefetch ----------------------------------------------------------------
+    def _start_prefetch(self, upload_id: str) -> None:
+        if not settings.prefetch:
+            return
+        rec = store.get_upload(upload_id)
+        if rec is None or rec.get("status") != "ready":
+            return
+        self.cancel_prefetch()  # the newest upload is the one the user is about to use
+        cancel = threading.Event()
+        d = store.upload_dir(upload_id)
+
+        def run() -> None:
+            t0 = time.time()
+            try:
+                done = pipeline.prefetch(d / "audio.wav", d / "separation", cancel=cancel.is_set)
+                log.info("prefetch %s %s in %.1fs", upload_id, "done" if done else "stopped", time.time() - t0)
+            except Exception:  # noqa: BLE001 - prefetch is an optimisation only
+                log.warning("prefetch failed for %s\n%s", upload_id, traceback.format_exc())
+            finally:
+                with self._lock:
+                    if self._prefetch and self._prefetch["cancel"] is cancel:
+                        self._prefetch = None
+
+        t = threading.Thread(target=run, name=f"musifind-prefetch-{upload_id[:8]}", daemon=True)
+        with self._lock:
+            self._prefetch = {"upload_id": upload_id, "cancel": cancel, "thread": t}
+        t.start()
+
+    def cancel_prefetch(self, upload_id: str | None = None, *, keep: str | None = None,
+                        wait: bool = False) -> None:
+        """Stop the background prefetch (only for upload_id if given; never for keep)."""
+        with self._lock:
+            pf = self._prefetch
+            if not pf or (upload_id and pf["upload_id"] != upload_id) or (keep and pf["upload_id"] == keep):
+                return
+            pf["cancel"].set()
+        if wait:
+            pf["thread"].join(timeout=120)
 
     def _analyze(self, upload_id: str) -> None:
         rec = store.get_upload(upload_id)
@@ -178,16 +242,87 @@ class JobManager:
         self._publish(f"upload:{upload_id}", {"type": "upload", "upload": public_upload(rec)})
 
     def _set_job(self, job: dict, **changes: Any) -> None:
-        prev = job.get("state")
-        job.update(changes, updated_at=time.time())
-        if job["state"] != prev:
-            job["history"].append({"state": job["state"], "at": time.time()})
-            job["stage_text"] = changes.get("stage_text") or STAGE_TEXT[job["state"]]
-        try:
-            store.save_job(job)
-        except (KeyError, FileNotFoundError):
-            return  # upload deleted meanwhile
-        self._publish(f"job:{job['id']}", {"type": "job", "job": public_job(job)})
+        with self._job_lock:
+            prev = job.get("state")
+            job.update(changes, updated_at=time.time())
+            if job["state"] != prev:
+                job["history"].append({"state": job["state"], "at": time.time()})
+                job["stage_text"] = changes.get("stage_text") or STAGE_TEXT[job["state"]]
+            try:
+                store.save_job(job)
+            except (KeyError, FileNotFoundError):
+                return  # upload deleted meanwhile
+            self._publish(f"job:{job['id']}", {"type": "job", "job": public_job(job)})
+
+    # ---- early preview -------------------------------------------------------------
+    def _preview_handler(self, job: dict, upload_id: str, mode: str):
+        """on_preview callback for isolate(): transcribe the separated part on a side thread.
+        Only the newest pending preview is kept; previews stop once the final run begins."""
+        state = {"pending": None, "running": False, "closed": False}
+        lock = threading.Lock()
+        inst = job["instrument"]
+
+        def work() -> None:
+            while True:
+                with lock:
+                    iso = state["pending"]
+                    state["pending"] = None
+                    if iso is None or state["closed"]:
+                        state["running"] = False
+                        return
+                info = pipeline.preview_info(iso)
+                if info is None:
+                    continue
+                until_s, mix_part = info
+                t0 = time.time()
+                try:
+                    with self._transcribe_lock:
+                        if state["closed"]:
+                            continue
+                        res = pipeline.transcribe(inst, iso, mix_part, mode, lambda f, m="": None)
+                    pipeline.validate_musicxml(res.get("musicxml"), what="score")
+                    if inst == "guitar":
+                        pipeline.validate_musicxml(res.get("musicxml_tab"), what="guitar tablature")
+                except pipeline.PipelineError as e:
+                    log.info("preview up to %.0fs skipped for %s: %s", until_s, job["id"], e.user_message)
+                    continue
+                except Exception:  # noqa: BLE001 - previews are best effort
+                    log.warning("preview failed for %s\n%s", job["id"], traceback.format_exc())
+                    continue
+                if state["closed"]:
+                    return
+                store.save_result(upload_id, preview_key(job["result_key"]), {
+                    "instrument": inst, "mode": mode, "quality": job["quality"],
+                    "is_simulated": bool(res.get("is_simulated", False)),
+                    "isolation": pipeline.isolation_summary(iso),
+                    "transcription": {k: v for k, v in res.items() if k not in ("musicxml", "musicxml_tab")},
+                    "musicxml": res.get("musicxml"),
+                    "musicxml_tab": res.get("musicxml_tab") if inst == "guitar" else None,
+                    "stem_preview": False,
+                    "preview": {"until_s": until_s},
+                    "timings": {"preview_transcription_s": round(time.time() - t0, 2)},
+                    "created_at": time.time(),
+                })
+                with self._job_lock:
+                    if job["state"] == "separating":
+                        self._set_job(job, preview_until_s=until_s)
+
+        def on_preview(iso: Any) -> None:
+            with lock:
+                if state["closed"]:
+                    return
+                state["pending"] = iso
+                if state["running"]:
+                    return
+                state["running"] = True
+            threading.Thread(target=work, name=f"musifind-preview-{job['id'][:8]}", daemon=True).start()
+
+        def close() -> None:
+            with lock:
+                state["closed"] = True
+                state["pending"] = None
+
+        return on_preview, close
 
     def _transcribe(self, upload_id: str, job_id: str) -> None:
         job = store.get_job(upload_id, job_id)
@@ -211,10 +346,19 @@ class JobManager:
                 self._set_job(job, state=state, stage_progress=f, detail=(msg or None))
             return cb
 
+        # A prefetch of this upload at the default quality is the very run this job needs:
+        # keep it and join it. Anything else would only compete for the processor.
+        self.cancel_prefetch(keep=upload_id if quality == "standard" else None)
+        on_preview, close_preview = (self._preview_handler(job, upload_id, mode)
+                                     if settings.early_preview else (None, lambda: None))
         try:
             t = time.time()
             self._set_job(job, state="separating", stage_progress=None, detail=None)
-            iso = pipeline.isolate(mix, inst, d / "separation", quality, progress_for("separating"))
+            try:
+                iso = pipeline.isolate(mix, inst, d / "separation", quality, progress_for("separating"),
+                                       on_preview=on_preview)
+            finally:
+                close_preview()
             timings["separation_s"] = round(time.time() - t, 2)
             summary = pipeline.isolation_summary(iso)
             stem = pipeline.stem_path(iso)
@@ -231,7 +375,8 @@ class JobManager:
 
             t = time.time()
             self._set_job(job, state="transcribing", stage_progress=None, detail=None)
-            res = pipeline.transcribe(inst, iso, mix, mode, progress_for("transcribing"))
+            with self._transcribe_lock:
+                res = pipeline.transcribe(inst, iso, mix, mode, progress_for("transcribing"))
             timings["transcription_s"] = round(time.time() - t, 2)
 
             t = time.time()
@@ -291,7 +436,7 @@ def public_upload(rec: dict) -> dict:
 def public_job(job: dict) -> dict:
     return {k: job.get(k) for k in (
         "id", "upload_id", "instrument", "mode", "quality", "state", "stage_text",
-        "stage_progress", "detail", "error", "cached", "created_at", "updated_at",
+        "stage_progress", "detail", "error", "cached", "created_at", "updated_at", "preview_until_s",
     )}
 
 

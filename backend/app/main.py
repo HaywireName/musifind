@@ -22,7 +22,7 @@ from pydantic import BaseModel, Field
 
 from . import audio, store
 from .config import settings
-from .jobs import manager, public_job, public_upload
+from .jobs import manager, preview_key, public_job, public_upload
 from .pipeline import INSTRUMENTS, MODES, QUALITIES
 
 log = logging.getLogger("musifind")
@@ -200,13 +200,14 @@ def delete_upload(upload_id: str, x_musifind_token: str | None = Header(default=
     authorize(upload_id, x_musifind_token)
     if upload_id in manager.active_uploads():
         err(409, "busy", "This recording is still being processed.")
+    manager.cancel_prefetch(upload_id, wait=True)
     store.delete_upload(upload_id)
 
 
 class TranscribeRequest(BaseModel):
     instrument: str = Field(pattern="^(guitar|piano|drums)$")
     mode: str = Field(default="standard", pattern="^(standard|sensitive)$")
-    quality: str = Field(default="standard", pattern="^(standard|fast)$")
+    quality: str = Field(default="standard", pattern="^(standard|high|fast)$")
 
 
 @app.post("/api/uploads/{upload_id}/jobs", status_code=202)
@@ -240,6 +241,16 @@ def get_result(upload_id: str, job_id: str, x_musifind_token: str | None = Heade
     result = store.load_result(upload_id, job["result_key"])
     if result is None:
         err(410, "gone", "The result has expired. Please process the recording again.")
+    return JSONResponse({"job": public_job(job), "result": result})
+
+
+@app.get("/api/uploads/{upload_id}/jobs/{job_id}/preview")
+def get_preview(upload_id: str, job_id: str, x_musifind_token: str | None = Header(default=None)):
+    """The score for the part of the song separated so far, while the job is still running."""
+    job = _job_or_404(upload_id, job_id, x_musifind_token)
+    result = store.load_result(upload_id, preview_key(job["result_key"]))
+    if result is None:
+        err(404, "not_found", "No early result is available for this job.")
     return JSONResponse({"job": public_job(job), "result": result})
 
 

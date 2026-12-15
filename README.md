@@ -130,6 +130,9 @@ For production hosting on a GPU server, see `DEPLOY.md`.
 | `MUSIFIND_RETENTION_MINUTES` | `60` | Delete an upload and everything derived from it after this much inactivity |
 | `MUSIFIND_UPLOADS_PER_WINDOW` / `MUSIFIND_JOBS_PER_WINDOW` / `MUSIFIND_RATE_WINDOW_S` | `10` / `30` / `600` | Per-IP rate limits |
 | `MUSIFIND_CORS_ORIGINS` | `http://localhost:5173` | Allowed browser origins for the API |
+| `MUSIFIND_PREFETCH` | `1` | Start separating right after upload, while the user picks an instrument |
+| `MUSIFIND_EARLY_PREVIEW` | `1` | Show the score for the first ~30 s (then more) while the rest of the song is separated |
+| `MUSIFIND_OVERLAP` | `auto` | Separation chunk overlap: 1 on CPU (faster), 2 on GPU; see DEPLOY.md |
 
 No API keys or paid services are used.
 
@@ -142,9 +145,10 @@ All calls about an upload need the `X-MusiFind-Token` header returned once by th
 | POST | `/api/uploads` | Upload (multipart `file`), validate, decode; starts instrument detection |
 | GET | `/api/uploads/{id}` | Upload status, metadata, instrument-presence estimates |
 | GET | `/api/uploads/{id}/events` | Server-sent events for detection progress |
-| POST | `/api/uploads/{id}/jobs` | `{"instrument": "guitar"\|"piano"\|"drums", "mode": "standard"\|"sensitive", "quality": "standard"\|"high"}` |
+| POST | `/api/uploads/{id}/jobs` | `{"instrument": "guitar"\|"piano"\|"drums", "mode": "standard"\|"sensitive", "quality": "standard"\|"high"\|"fast"}` |
 | GET | `/api/uploads/{id}/jobs/{job}` | Job state: `queued → separating → transcribing → rendering → completed` or `failed` |
 | GET | `/api/uploads/{id}/jobs/{job}/events` | Server-sent events with real stage progress |
+| GET | `/api/uploads/{id}/jobs/{job}/preview` | While separating: score for the part done so far (`result.preview.until_s`); 404 until there is one. The job's `preview_until_s` says when a new one is ready |
 | GET | `/api/uploads/{id}/jobs/{job}/result` | Transcription, provenance, MusicXML (and guitar tab MusicXML) |
 | GET | `/api/uploads/{id}/jobs/{job}/stem` | MP3 preview of the isolated instrument |
 | DELETE | `/api/uploads/{id}` | Delete the recording and all derived files now |

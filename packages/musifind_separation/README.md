@@ -44,15 +44,16 @@ res.presence_refined  # presence of all 3 instruments from the full separation (
 - `progress(fraction, message)` reports real work. The fraction advances once per processed audio chunk, and separation takes 5% to 90% of the range.
 - Errors raise `SeparationError`, with `.code` (stable) and `.user_message` (safe to show). `AudioError` is a subclass, used for bad input. Its codes are `not_found`, `empty_file`, `too_large`, `unreadable`, `no_audio`, `unsupported_codec`, `too_short`, `too_long` and `silent`. No partial results are returned.
 - Caching uses the file's SHA-256. One BS-RoFormer run produces all six stems, so after the first instrument, isolating another instrument from the same upload takes about 2 s.
+- `on_preview(result)` (optional) receives early partial results while BS-RoFormer runs; they carry `preview_until_s` and `preview_mix_wav` (the mix cut to the same length). See "Speed".
 - CLI: `python -m musifind_separation song.mp3 guitar|piano|drums|presence [--quality fast] [--cache DIR]`
 
 ### Quality levels
 
 | quality | guitar / piano | drums | speed (4-core CPU) |
 |---|---|---|---|
-| `standard` (default) | BS-RoFormer SW | BS-RoFormer SW | ~4.7x real time (30 s clip: ~140 s; 3 min song: ~11 min) |
+| `standard` (default) | BS-RoFormer SW | BS-RoFormer SW | ~2.3x real time on a CPU (3 min song: ~7 min); overlap 2 on a GPU |
+| `high` | BS-RoFormer SW, overlap 2 | same | ~4x real time on a CPU (3 min song: ~13 min) |
 | `fast` | htdemucs_6s | htdemucs_ft drums specialist | ~0.4x real time |
-| `high` | alias of `standard` | | |
 
 **Backup model.** BS-RoFormer sometimes puts a guitar (one test case was a clean electric) into its "other" stem. It is treated as misfiled when the guitar or piano stem comes out nearly empty (under -20 dB of the mix) while "other" is loud (over -12 dB).
 
@@ -60,6 +61,46 @@ res.presence_refined  # presence of all 3 instruments from the full separation (
 - Piano: htdemucs_6s as a second opinion. Its result is used only if the 6s stem is substantial and matches what RoFormer put in "other".
 
 Either way, the result is marked `low_confidence`, with a warning.
+
+## Speed
+
+Separation is about 95% of the wait from upload to score (transcription takes seconds), so
+this is where the time goes:
+
+* **Chunk overlap.** BS-RoFormer works on 9.3 s chunks. The model's own setting (overlap 2)
+  starts a chunk every 4.6 s, so every second of audio is computed twice. `MUSIFIND_OVERLAP`
+  (default `auto`) uses 1 on the CPU, which is 1.8x faster, and keeps 2 on a GPU. The chunk loop
+  is our own (`roformer.py`) with audio-separator's Hamming-window overlap-add; at overlap 2 its
+  output is identical to audio-separator's (same SDR to 0.01 dB on all test songs).
+* **Early preview.** `isolate(..., on_preview=cb)` hands over an `IsolationResult` for the part
+  of the song already separated (first after 30 s of audio, then every 60 s). The web app
+  transcribes it and shows that part of the score while the rest is still running.
+* **Prefetch.** `prefetch(path, cache_dir, cancel=...)` separates right after upload. One RoFormer
+  run yields every stem, and an `isolate()` call that starts meanwhile for the same file joins
+  the running separation (with live progress and previews) instead of starting a second one.
+* Rotary position embeddings use cached cos/sin tables (identical numbers).
+
+Measured on a 4-core Xeon (2.1 GHz, AVX2), BS-RoFormer SW only, SDR in dB against the true parts:
+
+| song (length) | overlap 2: time | overlap 1: time | guitar 2 / 1 | piano 2 / 1 | drums 2 / 1 |
+|---|---|---|---|---|---|
+| rock (27 s) | 111 s | 62 s | 0.32 / 0.01 (misfiled, backup model used) | 11.08 / 11.01 | 15.60 / 15.36 |
+| pop (34 s) | 147 s | 81 s | 10.58 / 10.46 | 4.58 / 4.48 | 14.70 / 14.29 |
+| waltz (30 s) | 116 s | 87 s | 14.51 / 14.08 | 11.51 / 11.34 | 8.94 / 8.86 |
+
+Overlap 1 costs 0.1 to 0.4 dB of separation, but no measurable note accuracy. Full pipeline
+(backend/eval/run_eval.py, Dec 15 2026, results in backend/eval/results-2026-12-15-*.json), guitar
+note onset F1 end to end, standard (overlap 1) vs high (overlap 2): pop 0.645 vs 0.642, rock
+0.778 vs 0.754, waltz 0.600 vs 0.603. Drum hit F1 identical (0.981, 0.978, 0.804). Piano notes
+could not be scored in that environment (the piano transcriber also refused the clean true stems,
+so it was an environment problem, not separation).
+
+Web app, 3:05 song on the same CPU, guitar picked 15 s after the upload was analyzed: first
+score (up to 0:37) 87 s after picking, longer previews at 1:42 and 2:47, full score 8.4 min
+after picking.
+
+Tried and rejected: 8-bit dynamic quantization of the linear
+layers (only 10 to 15% faster on this CPU, piano -0.6 dB).
 
 ## Measurements
 

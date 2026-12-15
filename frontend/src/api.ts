@@ -30,13 +30,15 @@ export interface Job {
   upload_id: string;
   instrument: Instrument;
   mode: "standard" | "sensitive";
-  quality: "standard" | "fast";
+  quality: "standard" | "high" | "fast";
   state: JobState;
   stage_text: string;
   stage_progress: number | null;
   detail: string | null;
   error: { code: string; message: string; retryable: boolean } | null;
   cached: boolean;
+  /** Set while separating: an early score for the song up to this many seconds is available. */
+  preview_until_s?: number | null;
 }
 
 export interface Note {
@@ -84,6 +86,8 @@ export interface Result {
   musicxml_tab: string | null;
   stem_preview: boolean;
   timings: Record<string, number>;
+  /** Present on early results: the score covers only the first until_s seconds. */
+  preview?: { until_s: number };
 }
 
 export class ApiError extends Error {
@@ -157,6 +161,12 @@ export class Session {
 
   async result(jobId: string): Promise<Result> {
     return (await parse<{ result: Result }>(await fetch(`/api/uploads/${this.uploadId}/jobs/${jobId}/result`, { headers: this.h() }))).result;
+  }
+
+  async preview(jobId: string): Promise<Result | null> {
+    const r = await fetch(`/api/uploads/${this.uploadId}/jobs/${jobId}/preview`, { headers: this.h() });
+    if (r.status === 404) return null;
+    return (await parse<{ result: Result }>(r)).result;
   }
 
   async stemUrl(jobId: string): Promise<string | null> {

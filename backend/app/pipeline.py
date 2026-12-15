@@ -19,7 +19,7 @@ from .config import settings
 
 INSTRUMENTS = ("guitar", "piano", "drums")
 MODES = ("standard", "sensitive")
-QUALITIES = ("standard", "fast")  # standard = most accurate separation; fast = quicker, more bleed
+QUALITIES = ("standard", "high", "fast")  # high = overlapping chunks (slowest, best); fast = Demucs, more bleed
 
 Progress = Callable[[float | None, str], None]
 
@@ -135,18 +135,40 @@ def analyze_presence(audio_wav: Path, cache_dir: Path) -> dict:
     return out
 
 
-def isolate(audio_wav: Path, instrument: str, cache_dir: Path, quality: str, progress: Progress):
+def isolate(audio_wav: Path, instrument: str, cache_dir: Path, quality: str, progress: Progress,
+            on_preview: Callable[[Any], None] | None = None):
     mod = _load("musifind_separation")
     try:
+        kw = {"on_preview": on_preview} if on_preview else {}
         return _call(
             mod.isolate, str(audio_wav), instrument, cache_dir=str(cache_dir),
-            quality=quality, progress=lambda f, m="": progress(f, m),
+            quality=quality, progress=lambda f, m="": progress(f, m), **kw,
         )
     except Exception as e:  # noqa: BLE001
         raise PipelineError(
             _user_message(e) or f"The {instrument} could not be separated from the recording.",
             code="separation_failed",
         ) from e
+
+
+def prefetch(audio_wav: Path, cache_dir: Path, cancel: Callable[[], bool]) -> bool:
+    """Separate ahead of time (all stems), if the separation package supports it."""
+    try:
+        mod = _load("musifind_separation")
+    except PipelineError:
+        return False
+    fn = getattr(mod, "prefetch", None)
+    if not callable(fn):
+        return False
+    return bool(_call(fn, str(audio_wav), cache_dir=str(cache_dir), cancel=cancel))
+
+
+def preview_info(iso: Any) -> tuple[float, Path] | None:
+    """(seconds covered, matching mix slice) for an early partial isolation, else None."""
+    d = _as_dict(iso)
+    if d.get("preview_until_s") and d.get("preview_mix_wav"):
+        return float(d["preview_until_s"]), Path(d["preview_mix_wav"])
+    return None
 
 
 def isolation_summary(iso: Any) -> dict:

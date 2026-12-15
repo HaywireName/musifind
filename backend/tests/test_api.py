@@ -148,3 +148,36 @@ def test_retention_sweep(client, tmp_path):
     store.update_upload(uid, last_access=0)
     removed = store.sweep_expired(set())
     assert uid in removed and not store.upload_dir(uid).exists()
+
+
+def test_prefetch_and_early_preview(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUB_PREVIEW", "1")
+    r = upload(client, make_audio(tmp_path, seconds=4.0))
+    uid, tok = r.json()["upload"]["id"], r.json()["token"]
+    h = {"X-MusiFind-Token": tok}
+    wait_for(lambda: client.get(f"/api/uploads/{uid}", headers=h).json()["upload"]["status"] == "ready")
+    # Separation starts in the background once the upload is analyzed.
+    wait_for(lambda: (store.upload_dir(uid) / "separation" / "prefetched").exists())
+    j = client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "guitar"}, headers=h).json()["job"]
+    assert client.get(f"/api/uploads/{uid}/jobs/{j['id']}/preview", headers=h).status_code in (200, 404)
+    done = wait_for(lambda: (lambda jj: jj if jj["state"] in ("completed", "failed") else None)(
+        client.get(f"/api/uploads/{uid}/jobs/{j['id']}", headers=h).json()["job"]))
+    assert done["state"] == "completed", done
+    assert done["preview_until_s"] == 1.5
+    p = client.get(f"/api/uploads/{uid}/jobs/{j['id']}/preview", headers=h)
+    assert p.status_code == 200
+    assert p.json()["result"]["preview"]["until_s"] == 1.5
+    assert p.json()["result"]["musicxml"].lstrip().startswith("<?xml")
+    # The final result is separate and complete.
+    assert "preview" not in client.get(f"/api/uploads/{uid}/jobs/{j['id']}/result", headers=h).json()["result"]
+    # Preview needs the token like everything else.
+    assert client.get(f"/api/uploads/{uid}/jobs/{j['id']}/preview").status_code == 404
+
+
+def test_high_quality_accepted(client, tmp_path):
+    r = upload(client, make_audio(tmp_path))
+    uid, tok = r.json()["upload"]["id"], r.json()["token"]
+    h = {"X-MusiFind-Token": tok}
+    j = client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "drums", "quality": "high"}, headers=h)
+    assert j.status_code == 202, j.text
+    assert client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "drums", "quality": "ultra"}, headers=h).status_code == 422
