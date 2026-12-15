@@ -30,7 +30,7 @@ class NoteEvent:
 
 # Drum components we can name in notation. ADTOF (if enabled) yields
 # kick/snare/tom/hihat/cymbal; the heuristic fallback yields kick/snare/hihat/cymbal.
-DRUM_COMPONENTS = ["kick", "snare", "hihat_closed", "hihat_open", "tom_high",
+DRUM_COMPONENTS = ["kick", "snare", "hihat_closed", "hihat_open", "hihat_pedal", "tom_high",
                    "tom_mid", "tom_floor", "crash", "ride", "cymbal", "tom", "unknown"]
 
 
@@ -44,6 +44,7 @@ class DrumEvent:
     start_q: Optional[int] = None
     dur_q: Optional[int] = None
     flags: list = field(default_factory=list)
+    written_as: Optional[str] = None   # instrument written in the score (e.g. cymbal -> ride)
 
     def to_dict(self):
         return asdict(self)
