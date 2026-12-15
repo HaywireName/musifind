@@ -90,6 +90,18 @@ export interface Result {
   preview?: { until_s: number };
 }
 
+/** A score that is still being made (SSE `partial` event / GET .../partial). */
+export interface PartialScore {
+  musicxml: string;
+  musicxml_tab: string | null;
+  /** total = measures in the whole song; ready = 1-based numbers of transcribed measures. */
+  measures: { total: number; ready: number[] };
+  covered_s: number;
+  duration_s: number;
+  bar_times: number[];
+  revision: number;
+}
+
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -167,6 +179,24 @@ export class Session {
     const r = await fetch(`/api/uploads/${this.uploadId}/jobs/${jobId}/preview`, { headers: this.h() });
     if (r.status === 404) return null;
     return (await parse<{ result: Result }>(r)).result;
+  }
+
+  /** Latest partial score of a running job, or null if none has been made yet. */
+  async partial(jobId: string): Promise<PartialScore | null> {
+    const r = await fetch(`/api/uploads/${this.uploadId}/jobs/${jobId}/partial`, { headers: this.h() });
+    if (r.status === 404) return null;
+    const body = await parse<{ partial?: PartialScore } & Partial<PartialScore>>(r);
+    return (body.partial ?? (body.musicxml ? (body as PartialScore) : null));
+  }
+
+  /** Tell the backend which measure the user is looking at, so it is transcribed next. */
+  async focus(jobId: string, measure: number): Promise<void> {
+    const r = await fetch(`/api/uploads/${this.uploadId}/jobs/${jobId}/focus`, {
+      method: "POST",
+      headers: this.h({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ measure }),
+    });
+    if (!r.ok) throw new ApiError(r.status, "focus", "focus failed");
   }
 
   async stemUrl(jobId: string): Promise<string | null> {

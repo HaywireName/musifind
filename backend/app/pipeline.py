@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import logging
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import asdict, is_dataclass
@@ -22,6 +23,8 @@ MODES = ("standard", "sensitive")
 QUALITIES = ("standard", "high", "fast")  # high = overlapping chunks (slowest, best); fast = Demucs, more bleed
 
 Progress = Callable[[float | None, str], None]
+
+log = logging.getLogger("musifind.pipeline")
 
 
 class PipelineError(Exception):
@@ -99,6 +102,30 @@ def preload() -> None:
         fn = getattr(mod, "preload", None)
         if callable(fn):
             fn()
+    _warm_stream()
+
+
+def _warm_stream() -> None:
+    """Run the beat tracker once on a few seconds of noise: its first call JIT-compiles
+    (~5 s), which would otherwise delay the first job's empty score."""
+    if not stream_available():
+        return
+    import tempfile
+
+    import numpy as np
+    import soundfile as sf
+    try:
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "warm.wav"
+            rng = np.random.default_rng(0)
+            y = np.zeros(44100 * 4, dtype=np.float32)
+            for k in range(8):
+                i = int(k * 0.5 * 44100)
+                y[i:i + 1000] = rng.standard_normal(1000).astype(np.float32) * 0.5
+            sf.write(str(p), y, 44100)
+            _call(_stream().prepare_grid, str(p))
+    except Exception:  # noqa: BLE001 - warm-up is an optimisation only
+        log.info("stream warm-up skipped", exc_info=True)
 
 
 def compute_info() -> dict | None:
@@ -136,10 +163,15 @@ def analyze_presence(audio_wav: Path, cache_dir: Path) -> dict:
 
 
 def isolate(audio_wav: Path, instrument: str, cache_dir: Path, quality: str, progress: Progress,
-            on_preview: Callable[[Any], None] | None = None):
+            on_preview: Callable[[Any], None] | None = None,
+            on_segment: Callable[[dict], None] | None = None,
+            priority: Callable[[], float | None] | None = None):
+    """on_segment / priority: see STREAMING.md. Passed only if given; a separation package
+    that does not know them simply ignores them (_call drops unknown keywords)."""
     mod = _load("musifind_separation")
     try:
-        kw = {"on_preview": on_preview} if on_preview else {}
+        kw = {k: v for k, v in (("on_preview", on_preview), ("on_segment", on_segment),
+                                ("priority", priority)) if v is not None}
         return _call(
             mod.isolate, str(audio_wav), instrument, cache_dir=str(cache_dir),
             quality=quality, progress=lambda f, m="": progress(f, m), **kw,
@@ -230,3 +262,85 @@ def validate_musicxml(xml: str | None, *, what: str) -> None:
         raise PipelineError(f"The generated {what} was not valid MusicXML.", code="notation_failed") from e
     if root.tag not in ("score-partwise", "score-timewise"):
         raise PipelineError(f"The generated {what} was not a MusicXML score.", code="notation_failed")
+
+
+# ---- streaming transcription (musifind_transcribe.stream, see STREAMING.md) ------------
+
+def _stream():
+    mod = _load("musifind_transcription")
+    try:
+        return importlib.import_module(mod.__name__ + ".stream")
+    except ImportError as e:
+        raise PipelineError("Streaming transcription is not available on this server.",
+                            code="service_unavailable", retryable=False) from e
+
+
+def stream_available() -> bool:
+    """True when the transcription package has the `stream` API (and it is not disabled).
+    False means the job uses the classic whole-song flow with early previews."""
+    if not settings.streaming:
+        return False
+    try:
+        mod = _stream()
+    except PipelineError:
+        return False
+    except Exception:  # noqa: BLE001 - a broken stream module must not break jobs
+        log.warning("transcription stream module failed to import", exc_info=True)
+        return False
+    return all(callable(getattr(mod, n, None)) for n in ("prepare_grid", "segment_bars", "detect_segment", "assemble"))
+
+
+def prepare_grid(mix_wav: Path) -> dict:
+    mod = _stream()
+    try:
+        grid = _as_dict(_call(mod.prepare_grid, str(mix_wav)))
+    except Exception as e:  # noqa: BLE001
+        raise PipelineError(_user_message(e) or "The beat and bar lines of this recording could not be found.",
+                            code="grid_failed") from e
+    bt = grid.get("bar_times")
+    if not isinstance(bt, list) or len(bt) < 2:
+        raise PipelineError("The beat and bar lines of this recording could not be found.", code="grid_failed")
+    return grid
+
+
+def segment_bars(grid: dict, target_s: float) -> list[dict]:
+    mod = _stream()
+    try:
+        segs = [_as_dict(s) for s in _call(mod.segment_bars, grid, target_s=target_s)]
+    except Exception as e:  # noqa: BLE001
+        raise PipelineError(_user_message(e) or "The recording could not be split into bars.", code="grid_failed") from e
+    if not segs:
+        raise PipelineError("The recording could not be split into bars.", code="grid_failed")
+    return segs
+
+
+def detect_segment(instrument: str, stem_wav: Path, offset_s: float, keep_from_s: float, keep_to_s: float,
+                   mode: str, isolation: Any = None) -> dict:
+    mod = _stream()
+    try:
+        res = _call(mod.detect_segment, instrument, str(stem_wav), offset_s, keep_from_s, keep_to_s,
+                    mode=mode, isolation=isolation)
+    except Exception as e:  # noqa: BLE001
+        raise PipelineError(
+            _user_message(e) or f"The {instrument} part could not be transcribed reliably.",
+            code="transcription_failed",
+        ) from e
+    res = _as_dict(res)
+    if not isinstance(res.get("events", []), list):
+        raise PipelineError(f"The {instrument} part could not be transcribed reliably.", code="transcription_failed")
+    return res
+
+
+def assemble(instrument: str, grid: dict, events: list, covered: list, mode: str, *, final: bool = False,
+             isolation: Any = None, **extra: Any) -> dict:
+    """extra: merged detect_segment metadata (engine, removed, pedal), passed if accepted."""
+    mod = _stream()
+    try:
+        res = _call(mod.assemble, instrument, grid, events, covered, mode=mode, final=final,
+                    isolation=isolation, **extra)
+    except Exception as e:  # noqa: BLE001
+        raise PipelineError(_user_message(e) or "The score could not be generated.", code="notation_failed") from e
+    res = _as_dict(res)
+    if res.get("instrument") not in (None, instrument):
+        raise PipelineError("Internal error: the transcription is for a different instrument.", code="provenance_mismatch")
+    return res

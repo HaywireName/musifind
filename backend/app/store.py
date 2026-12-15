@@ -5,9 +5,23 @@ Layout (one private directory per upload, deleted as a whole by the retention sw
     data/uploads/<upload_id>/
         upload.json            metadata, token hash, presence analysis
         audio.wav              decoded 44.1 kHz float32 stereo (the only copy of the audio)
-        separation/            cache owned by the separation package
         jobs/<job_id>.json     one job per (instrument, mode, quality) request
-        results/<key>.json     cached transcription results, reused across jobs
+        jobs/<job_id>.partial.json   latest streaming partial score of that job
+        work/<job_id>/         temporary segment slices while a job runs
+        results/<key>.json     transcription results of this upload (copied from the cache on a hit)
+
+Hash cache, shared by identical audio (SHA-256 of the decoded audio.wav), expired after
+settings.cache_retention_hours without use:
+
+    data/cache/<sha256>/
+        .access                touched on every use (its mtime is the last access)
+        separation/            cache owned by the separation package
+        grid.json              beat/bar grid of the full mix
+        presence.json          instrument detection
+        results/<key>.json     final results (+ <key>-stem.mp3)
+
+A cache entry is only reachable through an upload whose own audio has that hash, so a
+token never gives access to anything but results for its own (identical) audio.
 """
 from __future__ import annotations
 
@@ -26,6 +40,7 @@ from typing import Any
 from .config import settings
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{16,64}$")
+_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 _lock = threading.RLock()
 
 
@@ -177,3 +192,147 @@ def sweep_expired(active: set[str], now: float | None = None) -> list[str]:
             delete_upload(uid)
             removed.append(uid)
     return removed
+
+
+# ---- streaming partials ----------------------------------------------------------------
+
+def partial_path(upload_id: str, job_id: str) -> Path:
+    if not valid_id(job_id):
+        raise KeyError(job_id)
+    return upload_dir(upload_id) / "jobs" / f"{job_id}.partial.json"
+
+
+def save_partial(upload_id: str, job_id: str, partial: dict) -> None:
+    with _lock:
+        _write_json(partial_path(upload_id, job_id), partial)
+
+
+def load_partial(upload_id: str, job_id: str) -> dict | None:
+    try:
+        p = partial_path(upload_id, job_id)
+    except KeyError:
+        return None
+    with _lock:
+        return _read_json(p) if p.exists() else None
+
+
+# ---- hash cache --------------------------------------------------------------------------
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with Path(path).open("rb") as f:
+        while chunk := f.read(1024 * 1024):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def cache_dir(sha: str) -> Path:
+    """data/cache/<sha>/ (created and marked as used)."""
+    if not _SHA_RE.match(sha or ""):
+        raise KeyError(sha)
+    d = settings.cache_root / sha
+    (d / "results").mkdir(parents=True, exist_ok=True)
+    touch_cache(sha)
+    return d
+
+
+def touch_cache(sha: str) -> None:
+    try:
+        p = settings.cache_root / sha / ".access"
+        p.touch()
+        os.utime(p, None)
+    except OSError:
+        pass
+
+
+def _cache_file(sha: str, name: str) -> Path:
+    return cache_dir(sha) / name
+
+
+def load_cache_json(sha: str | None, name: str) -> dict | None:
+    if not sha:
+        return None
+    try:
+        p = _cache_file(sha, name)
+    except KeyError:
+        return None
+    with _lock:
+        try:
+            return _read_json(p) if p.exists() else None
+        except (OSError, ValueError):
+            return None
+
+
+def save_cache_json(sha: str | None, name: str, data: dict) -> None:
+    if not sha:
+        return
+    try:
+        p = _cache_file(sha, name)
+    except KeyError:
+        return
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with _lock:
+        _write_json(p, data)
+
+
+def cache_result_name(key: str) -> str:
+    return f"results/{key}.json"
+
+
+def save_cached_result(sha: str | None, key: str, result: dict, stem_mp3: Path | None = None) -> None:
+    """Store a final result in the hash cache (and its stem preview, if any)."""
+    if not sha:
+        return
+    save_cache_json(sha, cache_result_name(key), result)
+    if stem_mp3 is not None and stem_mp3.exists():
+        try:
+            shutil.copyfile(stem_mp3, cache_dir(sha) / "results" / f"{key}-stem.mp3")
+        except (OSError, KeyError):
+            pass
+
+
+def restore_cached_result(sha: str | None, upload_id: str, key: str) -> dict | None:
+    """Copy a cached result for identical audio into this upload's results. None on a miss."""
+    res = load_cache_json(sha, cache_result_name(key))
+    if res is None:
+        return None
+    save_result(upload_id, key, res)
+    mp3 = settings.cache_root / sha / "results" / f"{key}-stem.mp3"
+    if mp3.exists():
+        try:
+            shutil.copyfile(mp3, upload_dir(upload_id) / "results" / f"{key}-stem.mp3")
+        except OSError:
+            pass
+    return res
+
+
+def sweep_cache(keep: set[str], now: float | None = None) -> list[str]:
+    """Delete hash-cache entries not used within settings.cache_retention_hours.
+    Entries whose hash is in `keep` (audio of an upload that still exists) are kept."""
+    now = now or time.time()
+    cutoff = now - settings.cache_retention_hours * 3600
+    root = settings.cache_root
+    if not root.exists():
+        return []
+    removed = []
+    for d in root.iterdir():
+        if not d.is_dir() or not _SHA_RE.match(d.name) or d.name in keep:
+            continue
+        marker = d / ".access"
+        try:
+            last = marker.stat().st_mtime if marker.exists() else d.stat().st_mtime
+        except OSError:
+            continue
+        if last < cutoff:
+            shutil.rmtree(d, ignore_errors=True)
+            removed.append(d.name)
+    return removed
+
+
+def live_upload_hashes() -> set[str]:
+    out = set()
+    for uid in list_upload_ids():
+        rec = get_upload(uid)
+        if rec and rec.get("sha256"):
+            out.add(rec["sha256"])
+    return out

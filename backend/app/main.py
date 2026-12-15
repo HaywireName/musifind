@@ -62,6 +62,11 @@ async def lifespan(app: FastAPI):
             removed = await asyncio.to_thread(store.sweep_expired, manager.active_uploads())
             if removed:
                 log.info("retention: deleted %d expired upload(s)", len(removed))
+            # Hash cache: kept while any upload of that audio exists, else expires after
+            # cache_retention_hours without use.
+            gone = await asyncio.to_thread(lambda: store.sweep_cache(store.live_upload_hashes()))
+            if gone:
+                log.info("retention: deleted %d unused cache entr(ies)", len(gone))
             await asyncio.sleep(settings.cleanup_interval_s)
 
     task = asyncio.create_task(sweeper())
@@ -164,6 +169,8 @@ async def create_upload(request: Request, file: UploadFile = File(...)):
                 err(422, "too_long", f"Recordings are limited to {settings.max_duration_s // 60} minutes.")
             await asyncio.to_thread(audio.decode_to_wav, raw, d / "audio.wav")
             signal = await asyncio.to_thread(audio.signal_report, d / "audio.wav")
+            # Hash of the decoded audio: the key of the shared result cache.
+            sha = await asyncio.to_thread(store.file_sha256, d / "audio.wav")
         except audio.AudioValidationError as e:
             err(422, "invalid_audio", str(e))
     except HTTPException:
@@ -184,6 +191,7 @@ async def create_upload(request: Request, file: UploadFile = File(...)):
         "signal": signal,
         "presence": None,
         "client": None,
+        "sha256": sha,
     })
     manager.enqueue_analysis(upload_id)
     rec = store.get_upload(upload_id)
@@ -254,6 +262,31 @@ def get_preview(upload_id: str, job_id: str, x_musifind_token: str | None = Head
     return JSONResponse({"job": public_job(job), "result": result})
 
 
+@app.get("/api/uploads/{upload_id}/jobs/{job_id}/partial")
+def get_partial(upload_id: str, job_id: str, x_musifind_token: str | None = Header(default=None)):
+    """The latest streaming score of this job (all bars, untranscribed ones marked pending)."""
+    job = _job_or_404(upload_id, job_id, x_musifind_token)
+    partial = store.load_partial(upload_id, job_id)
+    if partial is None:
+        err(404, "not_found", "No partial score is available for this job.")
+    return JSONResponse({"job": public_job(job), "partial": partial})
+
+
+class FocusRequest(BaseModel):
+    measure: int = Field(ge=1, le=100_000, strict=True)
+
+
+@app.post("/api/uploads/{upload_id}/jobs/{job_id}/focus", status_code=202)
+def set_focus(upload_id: str, job_id: str, body: FocusRequest, request: Request,
+              x_musifind_token: str | None = Header(default=None)):
+    """The measure the user is looking at: its part of the song is processed next."""
+    job = _job_or_404(upload_id, job_id, x_musifind_token)
+    limiter.check("focus", client_ip(request), settings.focus_per_window)
+    if job["state"] not in ("completed", "failed"):
+        manager.set_focus(job_id, body.measure)
+    return {"ok": True, "measure": body.measure}
+
+
 @app.get("/api/uploads/{upload_id}/jobs/{job_id}/stem")
 def get_stem(upload_id: str, job_id: str, x_musifind_token: str | None = Header(default=None)):
     job = _job_or_404(upload_id, job_id, x_musifind_token)
@@ -263,21 +296,32 @@ def get_stem(upload_id: str, job_id: str, x_musifind_token: str | None = Header(
     return FileResponse(p, media_type="audio/mpeg", headers={"Cache-Control": "no-store"})
 
 
-async def _sse(key: str, snapshot, done) -> StreamingResponse:
+async def _sse(key: str, snapshot, done, extra=lambda: []) -> StreamingResponse:
     q = manager.subscribe(key)  # subscribe before reading state so no change is missed
     initial = snapshot()
+    more = [] if done(initial) else extra()
 
     async def gen():
         try:
             yield f"data: {json.dumps(initial)}\n\n"
             if done(initial):
                 return
+            last_rev = -1  # partials are cumulative: never send an older or repeated one
+            for m in more:
+                if m.get("type") == "partial":
+                    last_rev = max(last_rev, m["partial"].get("revision", -1))
+                yield f"data: {json.dumps(m)}\n\n"
             while True:
                 try:
                     msg = await asyncio.wait_for(q.get(), timeout=15)
                 except asyncio.TimeoutError:
                     yield ": keepalive\n\n"
                     continue
+                if msg.get("type") == "partial":
+                    rev = msg["partial"].get("revision", -1)
+                    if rev <= last_rev:
+                        continue
+                    last_rev = rev
                 yield f"data: {json.dumps(msg)}\n\n"
                 if done(msg):
                     return
@@ -292,16 +336,21 @@ async def upload_events(upload_id: str, x_musifind_token: str | None = Header(de
     authorize(upload_id, x_musifind_token)
     return await _sse(
         f"upload:{upload_id}", lambda: {"type": "upload", "upload": public_upload(store.get_upload(upload_id))},
-        lambda m: m["upload"]["status"] in ("ready", "analysis_failed"),
+        lambda m: m.get("type") == "upload" and m["upload"]["status"] in ("ready", "analysis_failed"),
     )
 
 
 @app.get("/api/uploads/{upload_id}/jobs/{job_id}/events")
 async def job_events(upload_id: str, job_id: str, x_musifind_token: str | None = Header(default=None)):
     _job_or_404(upload_id, job_id, x_musifind_token)
+    def latest_partial():
+        p = store.load_partial(upload_id, job_id)
+        return [{"type": "partial", "partial": p}] if p else []
+
     return await _sse(
         f"job:{job_id}", lambda: {"type": "job", "job": public_job(store.get_job(upload_id, job_id))},
-        lambda m: m["job"]["state"] in ("completed", "failed"),
+        lambda m: m.get("type") == "job" and m["job"]["state"] in ("completed", "failed"),
+        latest_partial,
     )
 
 

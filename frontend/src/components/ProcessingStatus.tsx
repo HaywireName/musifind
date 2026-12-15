@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import type { Job, JobState } from "../api";
 import { CheckIcon } from "../icons";
 
@@ -95,6 +96,59 @@ function StageBar({ value, label }: { value: number | null; label: string }) {
       ) : (
         <div className="h-full rounded-full bg-brand-600 transition-[width] duration-300" style={{ width: `${Math.max(2, value * 100)}%` }} />
       )}
+    </div>
+  );
+}
+
+/** Announce progress to screen readers at most this often (the visible text updates live). */
+const ANNOUNCE_MS = 10_000;
+
+/** Compact progress shown above a score that is still being made. */
+export function StreamingStrip({ job, ready, total }: { job: Job; ready: number[]; total: number }) {
+  const count = ready.length;
+  const [announced, setAnnounced] = useState(count);
+  const lastAt = useRef(0);
+  useEffect(() => {
+    const due = lastAt.current + ANNOUNCE_MS - Date.now();
+    if (count === total || due <= 0) {
+      lastAt.current = Date.now();
+      setAnnounced(count);
+      return;
+    }
+    const t = window.setTimeout(() => { lastAt.current = Date.now(); setAnnounced(count); }, due);
+    return () => window.clearTimeout(t);
+  }, [count, total]);
+
+  // Segments finish out of order, so draw every run of ready measures rather than one fill.
+  const runs: [number, number][] = [];
+  for (const m of [...ready].sort((a, b) => a - b)) {
+    const last = runs[runs.length - 1];
+    if (last && m === last[1] + 1) last[1] = m;
+    else if (m >= 1 && m <= total) runs.push([m, m]);
+  }
+  const stage = job.detail || job.stage_text;
+  return (
+    <div className="mb-3 rounded-2xl border border-brand-100 bg-white/80 px-4 py-3 shadow-[0_6px_30px_-16px_rgba(91,33,182,0.35)] backdrop-blur-md">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+        <p className="font-medium text-brand-900" aria-hidden="true">Measures ready: {count} of {total}</p>
+        <p className="sr-only" aria-live="polite">Measures ready: {announced} of {total}</p>
+        {stage && <p className="text-xs text-slate-600">{stage}</p>}
+      </div>
+      <svg
+        className="mt-2 block h-1.5 w-full overflow-hidden rounded-full bg-brand-100"
+        viewBox={`0 0 ${Math.max(total, 1)} 1`}
+        preserveAspectRatio="none"
+        role="progressbar"
+        aria-label="Measures transcribed"
+        aria-valuemin={0}
+        aria-valuemax={total}
+        aria-valuenow={count}
+        aria-valuetext={`${count} of ${total} measures`}
+      >
+        {runs.map(([a, b]) => (
+          <rect key={a} x={a - 1} y={0} width={b - a + 1} height={1} className="fill-brand-600" />
+        ))}
+      </svg>
     </div>
   );
 }
