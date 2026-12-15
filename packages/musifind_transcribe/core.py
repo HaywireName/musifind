@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 import soundfile as sf
 
-from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml
+from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, piano
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -443,7 +443,11 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     if beat_src == stem:
         guesses.append("Tempo and bar lines came from the isolated track alone (no full mix given), "
                        "which is less reliable.")
-    guesses.append("Rhythms are snapped to a 16th-note grid; triplets and swing are not notated yet.")
+    if instrument == "piano":
+        guesses.append("Rhythms are written on a 16th/32nd grid with triplets where the playing "
+                       "suggests them; swing feel is not notated.")
+    else:
+        guesses.append("Rhythms are snapped to a 16th-note grid; triplets and swing are not notated yet.")
     # convert phase (index into tracked beats) into an index on the extended grid
     first_idx = int(np.argmin(np.abs(grid - beats[0])))
     phase_ext = (phase + first_idx) % bpb
@@ -464,6 +468,23 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     files = {}
     if instrument == "drums":
         result.update(_drums_score(events, tempo, stem, removed, warnings, bpb))
+    elif instrument == "piano":
+        pres = piano.notate(events, grid, phase_ext, bpb, tempo, pedal=pedal,
+                            source_note=f"Transcribed only from the isolated piano stem: "
+                                        f"{os.path.basename(stem)}")
+        notes = pres["notes"]
+        result["beat_tracking"]["bar1_time"] = rhythm.bar0_time(grid, pres["bar0"])
+        key = pres["key"]
+        if key["confidence"] < 0.3:
+            guesses.append(f"Key signature ({key['name']}) is a low-confidence estimate.")
+        guesses += pres.get("guesses", [])
+        result["key"] = key
+        result.update(musicxml=pres["musicxml"], musicxml_tab=None,
+                      notation_report=pres["notation_report"], hand_split=pres["hand_split"])
+        result["notes"] = [_note_dict(n, instrument) for n in notes]
+        result["drum_events"] = []
+        result["pedal"] = pedal
+        events = notes
     else:
         notes = _merge_overlaps(events)
         if instrument == "guitar":
