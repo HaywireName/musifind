@@ -83,7 +83,18 @@ Measured on a 4-core Xeon (2.1 GHz, AVX2), BS-RoFormer SW only, SDR in dB agains
 | pop (34 s) | 147 s | 81 s | 10.58 / 10.46 | 4.58 / 4.48 | 14.70 / 14.29 |
 | waltz (30 s) | 116 s | 87 s | 14.51 / 14.08 | 11.51 / 11.34 | 8.94 / 8.86 |
 
-Overlap 1 costs 0.1 to 0.4 dB. Tried and rejected: 8-bit dynamic quantization of the linear
+Overlap 1 costs 0.1 to 0.4 dB of separation, but no measurable note accuracy. Full pipeline
+(backend/eval/run_eval.py, Dec 15 2026, results in backend/eval/results-2026-12-15-*.json), guitar
+note onset F1 end to end, standard (overlap 1) vs high (overlap 2): pop 0.645 vs 0.642, rock
+0.778 vs 0.754, waltz 0.600 vs 0.603. Drum hit F1 identical (0.981, 0.978, 0.804). Piano notes
+could not be scored in that environment (the piano transcriber also refused the clean true stems,
+so it was an environment problem, not separation).
+
+Web app, 3:05 song on the same CPU, guitar picked 15 s after the upload was analyzed: first
+score (up to 0:37) 87 s after picking, longer previews at 1:42 and 2:47, full score 8.4 min
+after picking.
+
+Tried and rejected: 8-bit dynamic quantization of the linear
 layers (only 10 to 15% faster on this CPU, piano -0.6 dB).
 
 ## Measurements
