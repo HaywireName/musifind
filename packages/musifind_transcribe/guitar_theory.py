@@ -14,7 +14,7 @@ score-level evaluation (packages/eval_guitar/score_eval.py) on held-out GuitarSe
 """
 from __future__ import annotations
 
-from . import rhythm
+from . import rhythm, guitar_rhythm  # noqa: F401
 
 
 def clean_notes(notes, removed, ctx=None):
@@ -23,6 +23,6 @@ def clean_notes(notes, removed, ctx=None):
 
 
 def quantize(notes, grid, phase, beats_per_bar):
-    """Place notes on the written rhythm grid. Returns (bar0, info dict)."""
-    bar0 = rhythm.quantize(notes, grid, phase, get_end=True, beats_per_bar=beats_per_bar)
-    return bar0, {}
+    """Place notes on the written rhythm grid. Returns (bar0, info dict).
+    See guitar_rhythm.py (strum grouping, grid offset, metrical prior)."""
+    return guitar_rhythm.quantize(notes, grid, phase, beats_per_bar)
