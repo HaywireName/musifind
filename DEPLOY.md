@@ -1,9 +1,10 @@
 # Deploying MusiFind on a GPU server
 
 Decision (2026-12-14): host on a GPU server so the accurate separation model (BS-RoFormer SW)
-stays the default. On the 4-core CPU used for development, it ran at about 4.7x real time
-(about 11 min for a 3-minute song). GPU speed has **not been measured yet**. Measure it
-with the steps under "Verify" before announcing wait times.
+stays the default. On the 4-core CPU used for development, it ran at 3 to 5x real time
+(about 11 min for a 3-minute song). GPU speed has **not been measured yet**, because the
+development environment has no GPU. Measure it with the steps under "Verify" before
+announcing wait times.
 
 ## Machine
 
@@ -12,28 +13,75 @@ with the steps under "Verify" before announcing wait times.
 * At least 4 CPU cores and 16 GB RAM. Basic Pitch, the drum analysis and FFmpeg run on the CPU.
 * Disk: about 2 GB for models, plus working space for uploads. Each 3-minute upload produces about
   300 MB of stems while it is retained, and the files are deleted after 60 minutes idle by default.
-* Ubuntu 22.04/24.04, a recent NVIDIA driver, FFmpeg, Python 3.12, Node.js 20+.
+* Ubuntu 22.04/24.04 or Windows 10/11, FFmpeg, Python 3.12, Node.js 20+.
+* NVIDIA driver 580 or newer. Current PyTorch ships only CUDA 13 builds, which run on
+  Turing (GTX 16xx, RTX 20xx) and newer cards. Pascal (GTX 10xx) and older need the CUDA 12.6
+  legacy build of an older PyTorch.
+* Apple Silicon Macs work through MPS (picked automatically), which is useful for local testing.
+* AMD Radeon GPUs work through PyTorch's ROCm build, which PyTorch reports as `cuda`, so nothing
+  else changes. On Windows that is AMD's own PyTorch 2.9 for ROCm 7.2.1: Windows 11, Python 3.12,
+  Adrenalin driver 26.2.2+, and a card on AMD's list (RX 9070 / 9070 XT / 9060 XT, AI PRO R9700,
+  RX 7900 XTX, PRO W7900, RX 7700). `scripts\setup-windows.ps1` detects a Radeon and installs it
+  (`-Amd` forces it). Older Radeons (RX 6000 and earlier) are not supported by it and use
+  DirectML (below). On Linux use the ROCm wheels from https://pytorch.org/get-started/locally/. Use
+  `requirements.txt` (not `requirements-gpu.txt`) on AMD: the separation models run in PyTorch, and
+  onnxruntime-gpu is NVIDIA-only.
+* **DirectML (experimental, Windows):** for DirectX 12 GPUs that neither CUDA nor ROCm supports,
+  such as the Radeon RX 6000 series or Intel Arc. It uses `requirements-directml.txt`, with
+  Microsoft's torch-directml, whose last release (2024) pins PyTorch 2.4.1. The separation results
+  on PyTorch 2.4.1 matched the newer versions exactly on the test song (guitar SDR 10.56 dB both
+  ways). Only the RoFormer transformer runs on the GPU. Its STFT and the Demucs models run on the
+  CPU, and precision stays fp32, so the speedup is smaller than with CUDA and **has not been
+  measured**. Run `python -m musifind_separation.benchmark song.mp3 --compare-cpu` to see whether it
+  actually beats the CPU on your card. If DirectML fails while loading or during a job, separation
+  logs it and switches to the CPU for the rest of the process. `MUSIFIND_DEVICE=cpu` turns it off.
+  Not for production servers.
 
 ## Install (GPU variants)
 
 ```bash
 cd backend && python3.12 -m venv .venv && source .venv/bin/activate
-# PyTorch built for CUDA (pick the index URL matching the driver's CUDA version from pytorch.org)
-pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
+# 1. PyTorch built for CUDA, FIRST. Otherwise pip installs a CPU-only torch (always on Windows)
+#    and the GPU sits idle. If cu132 has no build for your Python, use cu130; the full list is at
+#    https://pytorch.org/get-started/locally/
+pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu132
 pip install -r requirements.txt
-# separation package, but with the GPU build of audio-separator
-sed 's/audio-separator\[cpu\]/audio-separator[gpu]/' ../packages/musifind_separation/requirements.txt > /tmp/sep-gpu.txt
-pip install -r /tmp/sep-gpu.txt
+# 2. separation package with the GPU build of audio-separator
+pip install -r ../packages/musifind_separation/requirements-gpu.txt
 pip install -r ../packages/requirements-transcribe.txt
 pip install --no-deps basic-pitch==0.4.0
 cd ../frontend && npm ci && npm run build
+# 3. confirm the GPU will be used (exit status 1, with the reason, if it will not)
+cd ../packages && python -m musifind_separation.benchmark --check
 ```
 
+On Windows, `scripts\setup-windows.ps1` does all of this.
+
 What uses the GPU:
-* Separation (BS-RoFormer SW, Demucs) switches to CUDA automatically when `torch.cuda.is_available()`.
-* Piano transcription (Transkun) is currently pinned to CPU in `musifind_transcribe/engines.py`.
-  It takes about 10 s per 30 s of audio on CPU. A change to pick CUDA automatically has been requested.
-* Basic Pitch runs on ONNX Runtime on the CPU. That is fast enough (under 3 s per song tested).
+* Separation, which is about 90% of the processing time. BS-RoFormer SW and Demucs pick CUDA, then
+  Apple MPS, then CPU (`musifind_separation/device.py`). The models load when the worker starts.
+* Piano transcription (Transkun) and drum transcription (ADTOF) use CUDA when it is available.
+* Basic Pitch (guitar) runs on ONNX Runtime on the CPU. That is fast enough (under 3 s per song tested).
+
+### Speed settings (environment variables)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `MUSIFIND_DEVICE` | `auto` | `cuda` (also AMD ROCm), `mps`, `directml` or `cpu` to force a device. `cuda` fails loudly if the GPU is unusable instead of silently using the CPU. |
+| `MUSIFIND_PRECISION` | `auto` | `auto` uses `autocast` on CUDA and `fp32` elsewhere. `autocast` runs the large matrix products in half precision and keeps the sensitive parts (STFT, normalization, softmax) in fp32. `fp16` converts the whole RoFormer to half precision, which is the fastest option and changes the numbers the most. `fp32` is the exact reference. |
+| `MUSIFIND_TORCH_COMPILE` | `0` | `1` compiles the RoFormer blocks with `torch.compile`. Linux only, because Windows has no official Triton. It adds a warm-up of a minute or more when the worker starts. |
+
+Accuracy comes first. `autocast` is the default on CUDA because half-precision inference normally
+changes separation quality by far less than 0.1 dB, but this has **not been measured on a GPU for
+this model yet**. The benchmark below checks it. If its "agreement vs fp32" is under 30 dB, or the SDR
+against the true parts drops by more than 0.1 dB on any stem, set `MUSIFIND_PRECISION=fp32`. Only
+switch to `fp16` or turn on compile if the benchmark shows the same accuracy.
+
+Overlap and chunk size are left at the model's own settings on purpose. Lowering the overlap is the
+usual way to make RoFormer faster, but it costs separation quality at chunk edges.
+
+Each isolation result records what it ran on (`compute`, for example `{"device": "cuda",
+"precision": "autocast"}`) and the model time (`separation_s`). `/api/health` shows `compute` too.
 
 ## Run
 
@@ -61,9 +109,22 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 1
 ## Verify
 
 1. `curl https://…/api/health` should report both services as `available`.
-2. Check that the GPU is actually used: `python -c "import torch; print(torch.cuda.is_available())"`,
-   then watch `nvidia-smi` during a job.
-3. Measure speed and accuracy on the reference set, and keep the JSON with the release notes:
+2. Check that the GPU is actually used: `python -m musifind_separation.benchmark --check` (from
+   `packages/`), `/api/health` should show `"compute": {"device": "cuda", ...}`, and watch
+   `nvidia-smi` during a job.
+3. Benchmark separation speed and the accuracy of each precision setting on this GPU (about
+   5 minutes; the test set comes from `backend/eval/make_testset.py`, any MP3 also works but then
+   only the agreement with fp32 is reported):
+   ```bash
+   cd packages
+   python -m musifind_separation.benchmark /tmp/testset/pop_100bpm /tmp/testset/rock_132bpm \
+       --seconds 60 --out /tmp/bench-gpu.json
+   ```
+   It prints the time for 60 s of audio per setting, as a real-time factor (0.05x means a 3-minute
+   song takes 9 s), the agreement with fp32, and the SDR against the true parts. The CPU reference
+   on the development machine: BS-RoFormer SW fp32 at 3.2x real time on 15 s of pop_100bpm,
+   with guitar SDR 10.6 dB.
+4. Measure end-to-end speed and accuracy on the reference set, and keep the JSON with the release notes:
    ```bash
    python eval/make_testset.py /tmp/testset   # needs fluidsynth + fluid-soundfont-gm
    python eval/run_eval.py /tmp/testset /tmp/eval-gpu.json

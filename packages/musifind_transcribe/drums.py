@@ -9,6 +9,7 @@ every label it produces is flagged `heuristic_label` and capped at 0.6 confidenc
 """
 from __future__ import annotations
 
+import os
 import numpy as np
 import librosa
 
@@ -44,7 +45,7 @@ def adtof_drums(stem_wav: str, mode: str = "standard", thresholds=None):
     import adtof_pytorch as ad
     from adtof_pytorch.post_processing import PeakPicker, FRAME_RNN_THRESHOLDS, LABELS_5
     fps = 100
-    pred = ad.transcribe_to_midi(stem_wav, "/dev/null", return_activations=True, device="cuda", fps=fps)  # falls back to CPU itself
+    pred = ad.transcribe_to_midi(stem_wav, os.devnull, return_activations=True, device="cuda", fps=fps)  # falls back to CPU itself
     act = pred[0]                                     # [time, 5]
     thr = list(FRAME_RNN_THRESHOLDS) if not isinstance(FRAME_RNN_THRESHOLDS, float) else [FRAME_RNN_THRESHOLDS] * 5
     if mode == "sensitive":

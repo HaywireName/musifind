@@ -48,8 +48,10 @@ _model_lock = threading.Lock()
 
 
 def _device():
-    import torch
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    """Device for Demucs. DirectML cannot run its complex-valued STFT, so it uses the CPU there."""
+    from .device import device
+    d = device()
+    return "cpu" if d == "directml" else d
 
 
 def get_model(name: str, sub: int | None = None):
@@ -127,12 +129,22 @@ def run_demucs(x: np.ndarray, model, shifts: int = 1, overlap: float = 0.25,
     ref = wav.mean(0)
     mean, std = ref.mean(), ref.std() + 1e-8
     wav = (wav - mean) / std
+    dev = _device()
     with torch.no_grad():
         try:
-            out = apply_model(model, wav[None], device=_device(), shifts=shifts, split=True,
-                              overlap=overlap, progress=True, num_workers=0)[0]
+            try:
+                out = apply_model(model, wav[None], device=dev, shifts=shifts, split=True,
+                                  overlap=overlap, progress=True, num_workers=0)[0]
+            except (RuntimeError, NotImplementedError):
+                if dev != "mps":
+                    raise
+                # Some Demucs ops are missing on older MPS builds: redo this run on the CPU.
+                state["loop"] = 0
+                out = apply_model(model, wav[None], device="cpu", shifts=shifts, split=True,
+                                  overlap=overlap, progress=True, num_workers=0)[0]
         finally:
             _tls.cb = None
+    out = out.cpu()
     out = out * std + mean
     return {src: out[i].numpy().astype(np.float32) for i, src in enumerate(model.sources)}
 
@@ -146,9 +158,13 @@ MODEL_LABELS = {
 
 def run_backend(backend: str, x: np.ndarray, progress: Callable[[float], None]) -> dict[str, np.ndarray]:
     """Run one separation backend on (2, n) audio. Returns {source: (2, n)}."""
+    from .device import empty_cache
     if backend == "roformer_sw":
         from . import roformer
-        return roformer.separate(x, A.TARGET_SR, progress)
+        try:
+            return roformer.separate(x, A.TARGET_SR, progress)
+        finally:
+            empty_cache()
     name, _, sub = backend.partition(":")
     model = get_model(name, int(sub) if sub else None)
     stems = run_demucs(x, model, progress=progress)
@@ -261,9 +277,23 @@ class IsolationResult:
     elapsed_s: float
     presence_refined: dict | None = None  # presence from this full separation, when multi-stem
     cached: bool = False
+    compute: dict | None = None  # {"device": "cuda", "precision": "autocast", "gpu": ...} used for this run
+    separation_s: float | None = None  # model time only (excludes decode and quality checks)
 
     def to_dict(self):
         return asdict(self)
+
+
+def _compute_info(backend: str) -> dict:
+    from . import device as D
+    try:
+        info = D.describe()
+        if backend == "roformer_sw":
+            from . import roformer
+            info.update(roformer.describe())  # what audio-separator actually resolved
+        return {k: v for k, v in info.items() if k in ("device", "precision", "torch_compile", "gpu", "warning")}
+    except Exception:  # noqa: BLE001 - informational only
+        return {}
 
 
 def _cache_root(cache_dir: str | Path, sha: str) -> Path:
@@ -317,6 +347,7 @@ def _isolate(path, instrument, cache_dir, quality, p) -> IsolationResult:
 
     stems_dir = root / tag
     stems = None
+    sep_s = None
     if (stems_dir / "complete").exists():
         import soundfile as sf
         stems = {f.stem: sf.read(str(f), dtype="float32", always_2d=True)[0].T
@@ -324,7 +355,9 @@ def _isolate(path, instrument, cache_dir, quality, p) -> IsolationResult:
         p(0.9, "Reused earlier separation")
     else:
         p(0.04, "Loading separation model")
+        t_sep = time.time()
         stems = run_backend(backend, x, lambda f: p(0.05 + 0.85 * f, f"Separating {instrument}"))
+        sep_s = round(time.time() - t_sep, 2)
         stems_dir.mkdir(exist_ok=True)
         for src, s_ in stems.items():
             A.write_wav(stems_dir / f"{src}.wav", s_)
@@ -387,6 +420,7 @@ def _isolate(path, instrument, cache_dir, quality, p) -> IsolationResult:
         confidence=q["confidence"], reliable=q["reliable"], warnings=q["warnings"],
         metrics=q["metrics"], dominance_json=str(dom_path), source_sha256=info.sha256,
         elapsed_s=round(time.time() - t0, 2), presence_refined=presence,
+        compute=_compute_info(backend) if sep_s is not None else None, separation_s=sep_s,
     )
     tmp = result_json.with_suffix(".tmp")
     tmp.write_text(json.dumps(res.to_dict(), indent=2))

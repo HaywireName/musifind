@@ -35,8 +35,11 @@ _lock = threading.Lock()
 
 
 def _device():
-    import torch
-    return "cuda" if torch.cuda.is_available() else "cpu"
+    """Same device as the main model (device.py), except DirectML: this small model runs
+    rarely, so it stays on the CPU there rather than depend on experimental complex-op support."""
+    from . import device
+    dev = device.device()
+    return dev if dev in ("cuda", "mps") else "cpu"
 
 
 def _fetch(name: str) -> str:

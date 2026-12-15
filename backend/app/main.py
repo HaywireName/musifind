@@ -113,7 +113,7 @@ def health():
             status[name] = "available"
         except pipeline.PipelineError:
             status[name] = "missing"
-    return {"ok": True, "services": status}
+    return {"ok": True, "services": status, "compute": pipeline.compute_info()}
 
 
 @app.get("/api/config")
