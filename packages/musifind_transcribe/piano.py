@@ -62,12 +62,13 @@ def _head(n):
                 spelled=getattr(n, "spelled", None))
 
 
-def notate(notes, grid, phase, bpb, tempo, pedal=(), source_note="", title="MusiFind transcription"):
+def notate(notes, grid, phase, bpb, tempo, pedal=(), source_note="", title="MusiFind transcription",
+           context=None):
     """Run all stages. `notes` are NoteEvents with onset/offset in seconds (start_q is
     recomputed here). pedal: list of {start, end} in seconds (start_q/end_q are set)."""
     bar0, beat_div = quantize(notes, grid, phase, bpb)
     notes = cleanup(notes, bpb)
-    key = key_and_spelling(notes, bpb)
+    key = key_and_spelling(notes, bpb, context=context)   # context: shared song key (ctx.key)
     hand_split = split_staves(notes, bpb)
     durations(notes, bpb, beat_div)
     T = pquant.TPQ   # noqa: N806
