@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 import soundfile as sf
 
-from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml
+from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, drum_grid
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -458,6 +458,12 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     result["beat_tracking"] = {**binfo, "downbeat_margin": margin,
                                "meter_margin": round(float(meter_margin), 3),
                                "bar1_time": rhythm.bar0_time(grid, bar0)}
+    if instrument == "drums":
+        # --- drum_grid: re-phase the grid to the drum hits, write swing straight (drum_grid.py)
+        result["drum_grid"] = drum_grid.refine(events, grid, bar0, bpb, guesses)
+        if result["drum_grid"].get("applied"):
+            b1 = bar0 + result["drum_grid"]["bar1_shift_beats"]
+            result["beat_tracking"]["bar1_time"] = float(np.interp(b1, np.arange(len(grid)), grid))
 
     # ---------------------------------------------------------------- 3. score
     _progress(progress, 0.7, "Generating notation")

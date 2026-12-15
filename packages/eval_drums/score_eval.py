@@ -26,6 +26,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -39,6 +40,8 @@ from musifind_transcribe.events import DrumEvent  # noqa: E402
 
 GMD_DIR = Path("/mnt/project-files/musifind/eval/drums_gmd")
 SYNTH_DIR = Path("/mnt/project-files/musifind/testdata")
+# swung-8ths variants of straight GMD clips (make_swing.py); truth = straight positions
+SWING_DIR = Path(os.environ.get("MUSIFIND_SWING_DIR", "/mnt/project-files/musifind/eval/drums_gmd_swing"))
 CLS5 = {"hihat_closed": "hihat", "hihat_open": "hihat", "hihat": "hihat", "crash": "cymbal",
         "ride": "cymbal", "cymbal": "cymbal", "tom_high": "tom", "tom_mid": "tom", "tom_floor": "tom",
         "tom": "tom", "kick": "kick", "snare": "snare", "unknown": "unknown"}
@@ -55,10 +58,12 @@ def _cached_adtof(stem_wav, mode="standard", thresholds=None):
 
 def load_clips(sets):
     clips = []
-    if "gmd" in sets:
-        for d in sorted(GMD_DIR.glob("*/truth.json")):
+    for set_name, set_dir in (("gmd", GMD_DIR), ("swing", SWING_DIR)):
+        if set_name not in sets:
+            continue
+        for d in sorted(set_dir.glob("*/truth.json")):
             t = json.load(open(d))
-            clips.append({"name": t["name"], "set": "gmd", "dir": d.parent, "stem": d.parent / "drums.wav",
+            clips.append({"name": t["name"], "set": set_name, "dir": d.parent, "stem": d.parent / "drums.wav",
                           "mix": None, "bpm": t["bpm"], "bpb": t["beats_per_bar"], "t0": 0.0,
                           "hits": [(h["time"], h["beat"], h["cls5"]) for h in t["hits"]], "style": t["style"]})
     if "synth" in sets:
@@ -162,7 +167,7 @@ def run(sets, only=None, quiet=True):
 
 def summarize(rows):
     out = {}
-    for s in ("gmd", "synth"):
+    for s in ("gmd", "swing", "synth"):
         r = [x for x in rows if x.get("set") == s and "error" not in x and not x.get("excluded")]
         if not r:
             continue
