@@ -37,6 +37,9 @@ export default function ScoreView({ result, jobId, session, onRendered }: Props)
         staveProfile: alphaTab.StaveProfile.Score,
         scale: narrow ? 0.72 : 0.95,
         padding: narrow ? [8, 8, 8, 8] : [20, 20, 20, 20],
+        // alphaTab greys out every voice after the first (an editor convention). In a drum
+        // part voice 2 is the bass drum, which must print as black as the rest.
+        resources: { secondaryGlyphColor: "#000000" },
       },
       notation: { elements: { scoreTitle: false, scoreWordsAndMusic: false, effectTempo: true, guitarTuning: true } },
       player: { enablePlayer: false },

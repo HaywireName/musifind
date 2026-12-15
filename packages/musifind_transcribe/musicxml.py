@@ -135,7 +135,7 @@ class _Writer:
 
 
 def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_stop,
-              acc_state, alters, stem, is_tab):
+              acc_state, alters, stem, is_tab, beams=""):
     o = []
     attr = f' color="{head.color}"' if head.color else ""
     o.append(f"<note{attr}>")
@@ -176,6 +176,7 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
             nattr += f' color="{head.color}"'
         o.append(f"<notehead{nattr}>{head.notehead or 'normal'}</notehead>")
     o.append(f"<staff>{staff}</staff>")
+    o.append(beams)
     nots = []
     if tie_stop:
         nots.append('<tied type="stop"/>')
@@ -198,6 +199,45 @@ def _rest_xml(dur, voice, staff, hidden, measure_rest=False):
     rest = '<rest measure="yes"/>' if measure_rest else "<rest/>"
     return (f"<note{vis}>{rest}<duration>{dur}</duration><voice>{voice}</voice>"
             f"<type>{t}</type>" + "<dot/>" * dots + f"<staff>{staff}</staff></note>")
+
+
+def beam_marks(items, beat_q=SUBDIV):
+    """Beam 8ths and 16ths of one voice by beat (standard drum-set and pop notation).
+
+    items: [(pos, dur, is_rest)] in time order for one voice in one measure.
+    Returns {pos: '<beam number="1">..</beam>...'} for notes that are beamed. A group is
+    the run of consecutive shorter-than-a-quarter notes inside one beat; a rest ends it.
+    Level 2 beams join consecutive 16ths; a lone 16th gets a hook."""
+    out = {}
+    groups, cur = [], []
+    for pos, dur, is_rest in items:
+        if is_rest or dur >= beat_q or (cur and pos // beat_q != cur[-1][0] // beat_q):
+            if len(cur) > 1:
+                groups.append(cur)
+            cur = []
+        if not is_rest and dur < beat_q:
+            cur.append((pos, dur))
+    if len(cur) > 1:
+        groups.append(cur)
+    for g in groups:
+        n = len(g)
+        for i, (pos, dur) in enumerate(g):
+            b1 = "begin" if i == 0 else ("end" if i == n - 1 else "continue")
+            marks = f'<beam number="1">{b1}</beam>'
+            if dur == 1:   # 16th: second beam
+                prev16 = i > 0 and g[i - 1][1] == 1
+                next16 = i < n - 1 and g[i + 1][1] == 1
+                if prev16 and next16:
+                    b2 = "continue"
+                elif next16:
+                    b2 = "begin"
+                elif prev16:
+                    b2 = "end"
+                else:
+                    b2 = "forward hook" if i == 0 else "backward hook"
+                marks += f'<beam number="2">{b2}</beam>'
+            out[pos] = marks
+    return out
 
 
 def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_bpm,
@@ -253,9 +293,41 @@ def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_b
     w.add("</score-part></part-list>")
     w.add('<part id="P1">')
 
+    # Drum style (percussion staves that ask for it): beams by beat, the feet voice's gaps
+    # left as invisible space (<forward>) instead of rests, and one-bar repeat signs for bars
+    # identical to the bar before.
+    drum_style = any(st.get("drum_style") for st in staves)
+    repeat_bars = set()
+    if drum_style and len(staves) == 1 and staves[0].get("measure_repeats"):
+        prev = None
+        for m in range(n_meas):
+            ms, me = m * BAR_Q, (m + 1) * BAR_Q
+            sig = tuple(tuple((c.start - ms, c.dur, tuple(sorted(
+                (h.display, h.instrument, h.notehead, h.low_conf, h.color) for h in c.heads)))
+                for c in v if ms <= c.start < me) for v in staff_voices[0])
+            if any(c.start < ms < c.start + c.dur for v in staff_voices[0] for c in v):
+                sig = None    # something is tied into this bar: write it out
+            if m > 0 and sig and any(sig) and sig == prev:
+                repeat_bars.add(m)
+            prev = sig
+    report["measure_repeats"] = len(repeat_bars)
+
     for m in range(n_meas):
         m_start, m_end = m * BAR_Q, (m + 1) * BAR_Q
         w.add(f'<measure number="{m + 1}">')
+        if m in repeat_bars or (m - 1) in repeat_bars:
+            rep_start = m in repeat_bars and (m - 1) not in repeat_bars
+            rep_stop = m not in repeat_bars
+            if rep_start or rep_stop:
+                ms = ('<measure-repeat type="start" slashes="1">1</measure-repeat>' if rep_start
+                      else '<measure-repeat type="stop"/>')
+                w.add(f"<attributes><measure-style>{ms}</measure-style></attributes>")
+        if m in repeat_bars:
+            # the repeat sign stands for the previous bar's notes (MIDI and the notes list
+            # still have every hit); the bar itself holds only invisible space
+            w.add(f"<forward><duration>{BAR_Q}</duration></forward>")
+            w.add("</measure>")
+            continue
         if m == 0:
             a = [f"<attributes><divisions>{DIVISIONS}</divisions>"]
             if staves[0]["kind"] != "percussion":
@@ -315,29 +387,38 @@ def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_b
                     flush(m_end)
                     w.add(_rest_xml(BAR_Q, voice_no, staff_no, False, measure_rest=True))
                     continue
+                # walk the bar once: rests for gaps, (tied) pieces for chords
+                seq = []
                 for c in in_m:
                     cs = max(c.start, m_start)
                     if cs > pos:
                         for rs, d in _pieces(pos, cs - pos, BAR_Q):
-                            flush(rs)
-                            w.add(_rest_xml(d, voice_no, staff_no, hidden=(vi > 0)))
+                            seq.append((rs, d, None, False, False))
                         pos = cs
                     ce = min(c.start + c.dur, m_end)
-                    pieces = _pieces(c.start, c.dur, BAR_Q)
-                    for ps, pd in pieces:
+                    for ps, pd in _pieces(c.start, c.dur, BAR_Q):
                         if ps < m_start or ps >= m_end:
                             continue
-                        flush(ps)
-                        tie_stop = ps > c.start
-                        tie_start = ps + pd < c.start + c.dur
-                        for hi, h in enumerate(sorted(c.heads, key=lambda h: (h.pitch or 0))):
-                            w.add(_note_xml(h, ps, pd, voice_no, staff_no, hi > 0, tie_start,
-                                            tie_stop, acc_state, alters, stem, is_tab))
+                        seq.append((ps, pd, c, ps + pd < c.start + c.dur, ps > c.start))
                     pos = ce
                 if pos < m_end:
                     for rs, d in _pieces(pos, m_end - pos, BAR_Q):
-                        flush(rs)
-                        w.add(_rest_xml(d, voice_no, staff_no, hidden=(vi > 0)))
+                        seq.append((rs, d, None, False, False))
+                drum_st = bool(st.get("drum_style"))
+                beams = beam_marks([(ps - m_start, pd, c is None) for ps, pd, c, _, _ in seq]) if drum_st else {}
+                for ps, pd, c, tie_start, tie_stop in seq:
+                    flush(ps)
+                    if c is None:
+                        if drum_st and vi > 0:   # feet voice: gap is silent space, not a rest
+                            w.add(f"<forward><duration>{pd}</duration><voice>{voice_no}</voice>"
+                                  f"<staff>{staff_no}</staff></forward>")
+                        else:
+                            w.add(_rest_xml(pd, voice_no, staff_no, hidden=(vi > 0)))
+                        continue
+                    bm = beams.get(ps - m_start, "")
+                    for hi, h in enumerate(sorted(c.heads, key=lambda h: (h.pitch or 0))):
+                        w.add(_note_xml(h, ps, pd, voice_no, staff_no, hi > 0, tie_start,
+                                        tie_stop, acc_state, alters, stem, is_tab, beams=bm))
                 flush(m_end)
             assert used_any
         w.add("</measure>")
