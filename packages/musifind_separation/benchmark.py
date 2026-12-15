@@ -21,6 +21,9 @@ excluded, as they happen once per server start). Peak GPU memory is reported too
 Options: --precisions fp32,autocast,fp16  --compile (also try torch.compile)  --no-demucs
   --compare-cpu  also time BS-RoFormer SW on the CPU (useful with DirectML, to see whether the
                  GPU actually helps and gives the same result)
+  --batches 1,2,4,8  GPU: time several chunks per forward pass (MUSIFIND_BATCH); prints the fastest
+  --workers 1,2,4    CPU: time several chunks in parallel threads (MUSIFIND_SEP_WORKERS); on a 4-core
+                 CPU 1 is fastest, a PC with many cores may gain from 2 or more
 """
 from __future__ import annotations
 
@@ -104,8 +107,45 @@ def _time(fn, x):
     return out, time.perf_counter() - t
 
 
+def _sweep(row, x, dur, baseline, refs, var: str, values: list[int], label: str):
+    """Time BS-RoFormer SW for each value of MUSIFIND_BATCH or MUSIFIND_SEP_WORKERS."""
+    from . import roformer
+    old = os.environ.get(var)
+    best = None
+    try:
+        for v in values:
+            os.environ[var] = str(v)
+            roformer._batch.clear()
+            try:
+                stems, t = _time(lambda a: roformer.separate(a, A.TARGET_SR), x)
+            except Exception as e:  # noqa: BLE001
+                print(f"  roformer {label}={v:<3d}  FAILED: {e!r}", flush=True)
+                row["runs"].append({"model": "roformer_sw", label: v, "error": repr(e)})
+                continue
+            r = {"model": "roformer_sw", label: v, "resolved": roformer.describe(), "time_s": round(t, 2),
+                 "rtf": round(t / dur, 3), "peak_gpu_gb": _peak_gb()}
+            if baseline is not None:
+                r["agreement_with_baseline_db"] = {k: _sdr(baseline[k], stems[k]) for k in INSTR}
+            if refs:
+                r["sdr_vs_truth_db"] = {k: _sdr(refs[k], stems[k]) for k in refs}
+            row["runs"].append(r)
+            print(f"  roformer {label}={v:<3d}  {t:7.1f} s  ({t / dur:.3f}x real time)"
+                  + (f"  agreement dB {r['agreement_with_baseline_db']}" if baseline is not None else ""), flush=True)
+            if best is None or t < best[1]:
+                best = (v, t)
+    finally:
+        if old is None:
+            os.environ.pop(var, None)
+        else:
+            os.environ[var] = old
+        roformer._batch.clear()
+    if best:
+        print(f"  fastest: {var}={best[0]}", flush=True)
+        row.setdefault("fastest", {})[var] = best[0]
+
+
 def run(songs: list[Path], seconds: float | None, precisions: list[str], compile_: bool, demucs: bool,
-        compare_cpu: bool = False) -> dict:
+        compare_cpu: bool = False, batches: list[int] | None = None, workers: list[int] | None = None) -> dict:
     from . import roformer
     from .separate import get_model, run_demucs
 
@@ -145,6 +185,19 @@ def run(songs: list[Path], seconds: float | None, precisions: list[str], compile
             if refs:
                 msg += f"  SDR {r['sdr_vs_truth_db']}"
             print(msg, flush=True)
+        if batches:
+            os.environ["MUSIFIND_PRECISION"] = precisions[-1]
+            os.environ["MUSIFIND_TORCH_COMPILE"] = "0"
+            roformer.reset()
+            _sweep(row, x, dur, baseline, refs, "MUSIFIND_BATCH", batches, "batch")
+        if workers:
+            os.environ["MUSIFIND_PRECISION"] = "fp32"
+            if D.device() != "cpu":
+                D.force_cpu()
+            roformer.reset()
+            _sweep(row, x, dur, baseline, refs, "MUSIFIND_SEP_WORKERS", workers, "cpu_workers")
+            D._forced_cpu = False
+            D.device.cache_clear()
         if compare_cpu and D.device() != "cpu":
             D.force_cpu()
             os.environ["MUSIFIND_PRECISION"] = "fp32"
@@ -203,6 +256,10 @@ def main(argv=None) -> int:
     ap.add_argument("--compile", action="store_true", help="also time torch.compile (Linux; slow first run)")
     ap.add_argument("--no-demucs", action="store_true")
     ap.add_argument("--compare-cpu", action="store_true", help="also time BS-RoFormer SW on the CPU")
+    ap.add_argument("--batches", default=None,
+                    help="GPU: also time these chunk batch sizes, e.g. 1,2,4,8 (MUSIFIND_BATCH)")
+    ap.add_argument("--workers", default=None,
+                    help="CPU: also time this many chunks in parallel, e.g. 1,2,4 (MUSIFIND_SEP_WORKERS)")
     ap.add_argument("--out", type=Path, default=None, help="write the JSON report here")
     a = ap.parse_args(argv)
     if a.check:
@@ -216,7 +273,9 @@ def main(argv=None) -> int:
     if "fp32" in precs:  # the reference must run first
         precs.remove("fp32")
         precs.insert(0, "fp32")
-    rep = run(a.songs, a.seconds or None, precs, a.compile, not a.no_demucs, a.compare_cpu)
+    ints = lambda v: [int(t) for t in v.split(",") if t.strip()] if v else None  # noqa: E731
+    rep = run(a.songs, a.seconds or None, precs, a.compile, not a.no_demucs, a.compare_cpu,
+              ints(a.batches), ints(a.workers))
     text = json.dumps(rep, indent=2)
     if a.out:
         a.out.write_text(text)

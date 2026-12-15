@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import threading
 import types
 from pathlib import Path
@@ -184,25 +185,170 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
         c = counter[:upto].clamp(min=1e-10)
         return {k: (result[i, :, :upto] / c).numpy().copy() for i, k in enumerate(instruments)}
 
+    def add(i: int, out: torch.Tensor) -> None:
+        s0 = starts[i]
+        length = min(chunk, n - s0)
+        safe = min(length, out.shape[-1], chunk)
+        result[..., s0: s0 + safe] += out[..., :safe] * window[:safe]
+        counter[s0: s0 + safe] += window[:safe]
+
+    def done(upto: int) -> None:
+        """Chunks [0, upto) are added: report progress and the finished prefix."""
+        if cb:
+            cb(upto / len(starts))
+        if on_partial:
+            final = starts[upto] if upto < len(starts) else n
+            on_partial(final, snapshot)
+
+    def chunk_tensor(i: int) -> torch.Tensor:
+        part = x_all[:, starts[i]: starts[i] + chunk]
+        if part.shape[-1] < chunk and len(starts) > 1:  # never happens with the library's schedule
+            part = torch.nn.functional.pad(part, (0, chunk - part.shape[-1]))
+        return part
+
+    workers = cpu_workers() if device.type == "cpu" else 1
     with torch.no_grad():
-        for i, s0 in enumerate(starts):
-            if cancel and cancel():
-                raise Cancelled()
-            part = x_all[:, s0: s0 + chunk]
-            length = part.shape[-1]
-            out = self._run_roformer_model(part.to(device)).float().cpu()
-            if _release_dml is not None:
-                _release_dml(device)
-            safe = min(length, out.shape[-1], chunk)
-            result[..., s0: s0 + safe] += out[..., :safe] * window[:safe]
-            counter[s0: s0 + safe] += window[:safe]
-            if cb:
-                cb((i + 1) / len(starts))
-            if on_partial:
-                final = starts[i + 1] if i + 1 < len(starts) else n
-                on_partial(final, snapshot)
+        if workers > 1:
+            _demix_cpu_parallel(self, starts, chunk_tensor, add, done, cancel, workers)
+        else:
+            i = 0
+            while i < len(starts):
+                if cancel and cancel():
+                    raise Cancelled()
+                bs = _batch_size(device) if len(starts) > 1 else 1
+                idx = list(range(i, min(i + bs, len(starts))))
+                try:
+                    outs = _run_batch(self, [chunk_tensor(j) for j in idx], device)
+                except Exception as e:  # noqa: BLE001
+                    if len(idx) == 1 or not _is_oom(e):
+                        raise
+                    _shrink_batch(device, len(idx))
+                    continue  # retry the same chunks with a smaller batch
+                if _release_dml is not None:
+                    _release_dml(device)
+                for j, out in zip(idx, outs):
+                    add(j, out)
+                i = idx[-1] + 1
+                done(i)
     result /= counter.clamp(min=1e-10)
     return {k: result[i].numpy() for i, k in enumerate(instruments)}
+
+
+
+# ---------------------------------------------------------------------------------------
+# Running chunks side by side.
+#
+# GPU: several 8 s chunks go through the model in one forward pass (a batch). With one
+# chunk at a time a GPU spends most of its time waiting on launches and copies; a batch
+# keeps it busy. The output of every chunk is the same as when it runs alone (the model
+# has no cross-sample operations), only the order of floating-point work changes.
+# CPU: measured on a 4-core cloud CPU, a batch of 2 or 4 is 25-35% SLOWER per chunk than
+# one at a time, and 2 or 4 chunks in parallel threads are no faster (14.2 s vs 14.0 s per
+# chunk): one chunk already keeps every core busy. So the CPU default is one at a time.
+# MUSIFIND_SEP_WORKERS lets a many-core PC try parallel chunks (benchmark --workers).
+_batch: dict = {}
+
+
+def batch_size_setting() -> str:
+    v = os.environ.get("MUSIFIND_BATCH", "auto").strip().lower() or "auto"
+    if v != "auto" and not (v.isdigit() and 1 <= int(v) <= 32):
+        raise ValueError(f"MUSIFIND_BATCH must be auto or a number from 1 to 32 (got {v!r})")
+    return v
+
+
+def _auto_batch(device) -> int:
+    if device.type == "cpu":
+        return 1
+    if device.type == "cuda":
+        import torch
+        try:
+            free, _total = torch.cuda.mem_get_info(device)
+        except Exception:  # noqa: BLE001
+            return 2
+        # One 8 s chunk needs roughly 1 GB of activations in fp32 (about half with
+        # autocast); keep 1.5 GB per chunk free to be safe, plus headroom for the STFT.
+        return max(1, min(8, int((free / 2**30 - 1.0) // 1.5)))
+    return 2  # DirectML and Apple MPS cannot report free memory: start small, grow never
+
+
+def _batch_size(device) -> int:
+    key = str(device)
+    if key not in _batch:
+        v = batch_size_setting()
+        _batch[key] = 1 if device.type == "cpu" and v == "auto" else (_auto_batch(device) if v == "auto" else int(v))
+    return _batch[key]
+
+
+def _shrink_batch(device, tried: int) -> None:
+    new = max(1, tried // 2)
+    _batch[str(device)] = new
+    log.warning("Separation batch of %d chunks did not fit in GPU memory; using %d from now on", tried, new)
+    from . import device as D
+    D.empty_cache()
+
+
+def _is_oom(e: BaseException) -> bool:
+    import torch
+    if isinstance(e, getattr(torch.cuda, "OutOfMemoryError", ())):
+        return True
+    m = str(e).lower()
+    return any(k in m for k in ("out of memory", "not enough memory", "allocate", "e_outofmemory",
+                                "0x8007000e", "mps backend out of memory"))
+
+
+def _run_batch(self, parts: list, device) -> list:
+    """Run the model on a list of (2, chunk) tensors at once; returns their outputs, on the CPU."""
+    import torch
+    if len(parts) == 1:
+        return [self._run_roformer_model(parts[0].to(device)).float().cpu()]
+    x = torch.stack(parts).to(device)
+    try:
+        out = self.model_run(x)
+    except Exception:
+        if not getattr(self, "is_torch_compiled", False) or _is_oom(sys.exc_info()[1]):
+            raise
+        self._disable_model_compilation()
+        out = self.model_run(x)
+    out = out.float().cpu()
+    return [out[k] for k in range(out.shape[0])]
+
+
+def cpu_workers() -> int:
+    """MUSIFIND_SEP_WORKERS: chunks separated at the same time on the CPU (default 1).
+    Each worker gets an equal share of the cores (torch threads)."""
+    v = os.environ.get("MUSIFIND_SEP_WORKERS", "1").strip().lower() or "1"
+    if v == "auto":
+        return 1  # measured: no gain on 4 cores; see the note above
+    if not v.isdigit() or not 1 <= int(v) <= 64:
+        raise ValueError(f"MUSIFIND_SEP_WORKERS must be a number from 1 to 64 (got {v!r})")
+    return int(v)
+
+
+def _demix_cpu_parallel(self, starts, chunk_tensor, add, done, cancel, workers):
+    """Separate `workers` chunks at a time in threads that share the one model, each with
+    1/workers of the cores. Results are added in song order so partial results stay exact."""
+    import torch
+    from concurrent.futures import ThreadPoolExecutor
+    total = torch.get_num_threads()
+    torch.set_num_threads(max(1, total // workers))
+    try:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="musifind-sep") as ex:
+            def job(i):
+                if cancel and cancel():
+                    raise Cancelled()
+                with torch.no_grad():
+                    return self.model_run(chunk_tensor(i)[None])[0].float()
+            futs = [ex.submit(job, i) for i in range(len(starts))]
+            try:
+                for i, f in enumerate(futs):
+                    add(i, f.result())
+                    done(i + 1)
+            except BaseException:
+                for f in futs:
+                    f.cancel()
+                raise
+    finally:
+        torch.set_num_threads(total)
 
 
 def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = None,
@@ -273,7 +419,8 @@ def describe() -> dict:
     return {"device": getattr(getattr(m, "torch_device", sep.torch_device), "type", str(sep.torch_device)),
             "precision": getattr(m, "effective_precision", None) or getattr(sep, "effective_precision", None),
             "torch_compile": bool(getattr(m, "effective_torch_compile", False)),
-            "overlap": overlap()}
+            "overlap": overlap(), "batch": _batch.get(str(sep.torch_device), batch_size_setting()),
+            "cpu_workers": cpu_workers()}
 
 
 def preload():
