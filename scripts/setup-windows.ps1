@@ -120,4 +120,4 @@ try {
     Run "npm" @("run", "build")
 } finally { Pop-Location }
 
-Write-Host "`nSetup finished. Start MusiFind with:  powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1" -ForegroundColor Green
+Write-Host "`nSetup finished. Start MusiFind by double-clicking  Start MusiFind.bat  in the MusiFind folder." -ForegroundColor Green

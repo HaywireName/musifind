@@ -1,5 +1,56 @@
 # MusiFind
 
+## Start here (Windows)
+
+**Already have the MusiFind folder?** Open it (for example `C:\Projects\musifind`) and
+double-click **`Start MusiFind.bat`**. That is all. Your browser opens MusiFind when it is ready.
+
+Don't see `Start MusiFind.bat` in the folder? Your copy is older than the launcher. Click the
+folder's address bar, type `cmd`, press Enter, and in the window that opens type `git pull`
+and press Enter. The file then appears.
+
+The launcher does every step for you, in plain words:
+
+1. Checks that Python 3.12, Node.js, FFmpeg and Git are installed, and offers to install any
+   that are missing.
+2. Looks for a newer version on GitHub and asks before downloading it.
+3. Runs the setup only when it is needed: the first time (10 to 20 minutes), or after an update
+   that changed what MusiFind needs. Otherwise it skips straight to starting.
+4. Starts MusiFind and opens it in your browser.
+
+Keep the black window open while you use MusiFind; close it to stop MusiFind. The first time,
+it offers to put a **MusiFind** shortcut on your desktop so you can start it from there.
+If something goes wrong, the window stays open and says what happened and how to fix it.
+
+**Don't have it yet?** Open PowerShell (Start menu, type *PowerShell*) and paste these lines:
+
+```powershell
+winget install --id Git.Git -e
+```
+
+Close PowerShell, open a new one, and run:
+
+```powershell
+cd C:\Projects
+git clone https://github.com/HaywireName/musifind.git
+explorer musifind
+```
+
+Then double-click **`Start MusiFind.bat`** in the folder that opens.
+
+Extra options, for when you need them (run these from PowerShell inside the MusiFind folder):
+
+| Command | What it does |
+|---|---|
+| `.\"Start MusiFind.bat" -Setup` | Runs the setup again, which fixes most broken installations |
+| `.\"Start MusiFind.bat" -NoUpdate` | Starts without looking for updates |
+| `.\"Start MusiFind.bat" -Cpu` | Installs and uses the CPU version (also `-Gpu`, `-Amd`, `-DirectML`); remembered afterwards |
+| `.\"Start MusiFind.bat" -Port 8001` | Uses another port |
+
+On macOS or Linux, follow **Setup (macOS / Linux)** below.
+
+## What it is
+
 Upload an instrumental MP3, choose **Guitar**, **Piano** or **Drums**, and MusiFind isolates
 that instrument from the mix, transcribes what it plays, and shows the score in the browser
 (guitar also gets a tablature view).
@@ -31,8 +82,10 @@ musifind/             (this repository)
 
 ## Windows (PowerShell)
 
-Tested layout: Windows 10/11, PowerShell, optional NVIDIA GPU. The two scripts in `scripts\`
-do all of the setup and start-up steps below for you.
+The easy way is **Start here** at the top: `Start MusiFind.bat` runs the steps below for you.
+This section explains them, for when you want to run them by hand.
+
+Tested layout: Windows 10/11, PowerShell, optional NVIDIA or AMD GPU.
 
 1. Install the tools (one time). Open PowerShell and run:
    ```powershell

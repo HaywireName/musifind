@@ -1,11 +1,12 @@
 # Start MusiFind on Windows and open it in the browser.
+# Easier: double-click "Start MusiFind.bat" in the main folder (it also updates and sets up).
 # Run from the repository folder:  powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1
 param([int]$Port = 8000)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Py = Join-Path $Root "backend\.venv\Scripts\python.exe"
-if (-not (Test-Path $Py)) { throw "Run scripts\setup-windows.ps1 first." }
-if (-not (Test-Path (Join-Path $Root "frontend\dist\index.html"))) { throw "The web page is not built. Run scripts\setup-windows.ps1 first." }
+if (-not (Test-Path $Py)) { throw "MusiFind is not set up yet. Double-click  Start MusiFind.bat  in the MusiFind folder instead; it sets everything up." }
+if (-not (Test-Path (Join-Path $Root "frontend\dist\index.html"))) { throw "The web page is not built. Double-click  Start MusiFind.bat  in the MusiFind folder instead; it builds it." }
 
 $env:MUSIFIND_PIPELINE_PATH = Join-Path $Root "packages"
 $env:MUSIFIND_FRONTEND_DIST = Join-Path $Root "frontend\dist"
