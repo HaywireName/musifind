@@ -1,17 +1,24 @@
-# EXPERIMENTAL: Windows GPUs without CUDA or ROCm support (e.g. Radeon RX 6000 series, Intel Arc),
-# through Microsoft's torch-directml. torch-directml's last release pins PyTorch 2.4.1.
-# Only the BS-RoFormer transformer runs on the GPU; STFT and Demucs stay on the CPU.
-# If DirectML fails during a job, separation switches to the CPU by itself.
+# Windows GPUs without CUDA or ROCm support (e.g. AMD Radeon RX 6000 series such as the RX 6600 XT,
+# RX 7600, Intel Arc), through ONNX Runtime's DirectML provider. BS-RoFormer SW is exported to ONNX
+# once (about a minute, ~1.1 GB next to the checkpoint) and runs on the GPU in fp16; its STFT and
+# the Demucs models stay on the CPU. If DirectML fails, separation continues on the CPU by itself.
+# torch-directml is NOT used any more (audio-separator ran RoFormer on the CPU under it anyway),
+# so PyTorch is the normal current CPU build from PyPI.
+#
+# The GPU runtime itself, onnxruntime-directml, is deliberately NOT listed here. It provides the
+# same "onnxruntime" Python module as the plain onnxruntime package that audio-separator and Basic
+# Pitch pull in, and two packages owning one module break each other. So it is installed LAST,
+# after every other requirements file, replacing plain onnxruntime (its CPU provider still runs
+# Basic Pitch). scripts\setup-windows.ps1 does this, and the launcher repairs it automatically if a
+# later pip install brought plain onnxruntime back. By hand, with Python 3.12:
+#   pip install torch torchaudio
 #   pip install -r requirements-directml.txt
+#   pip install -r ..\requirements-transcribe.txt
+#   pip install --no-deps basic-pitch==0.4.0
+#   pip uninstall -y onnxruntime onnxruntime-directml
+#   pip install onnxruntime-directml==1.24.4        # always the last step
 #   python -m musifind_separation.benchmark --check
-#   python -m musifind_separation.benchmark song.mp3 --compare-cpu   # is the GPU actually faster?
-# System: ffmpeg and ffprobe on PATH. Python 3.12.
-torch==2.4.1
-torchaudio==2.4.1
-torch-directml==0.2.5.dev240914
-demucs==4.1.0
-audio-separator[cpu]==0.49.1   # RoFormer runs in PyTorch; the [dml] extra's onnxruntime-directml would clash with Basic Pitch's onnxruntime
-audioread
-librosa>=0.10
-soundfile>=0.12
-numpy>=1.26
+#   python -m musifind_separation.benchmark song.mp3 --compare-cpu   # how much faster is the GPU?
+# System: ffmpeg and ffprobe on PATH.
+-r requirements.txt
+onnx>=1.17             # torch's ONNX exporter needs it (the one-time export of BS-RoFormer SW)

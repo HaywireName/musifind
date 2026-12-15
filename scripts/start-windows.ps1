@@ -13,7 +13,8 @@
 #   -Update      download updates without asking
 #   -Setup       run the setup again even if nothing changed (fixes a broken install)
 #   -Cpu / -Gpu / -Amd / -DirectML   choose how isolation runs; passed to setup-windows.ps1
-#                                    and remembered for later runs
+#                                    and remembered for later runs (-DirectML: Radeon RX 6000,
+#                                    Intel Arc and other DirectX 12 GPUs, through ONNX Runtime)
 #   -Port 8001   use another port (default 8000)
 param(
     [int]$Port = 8000,
@@ -286,6 +287,22 @@ if ($reason) {
 } else {
     Good "Installation is up to date."
     $built = $false
+}
+
+# DirectML machines (setup leaves this marker): onnxruntime-directml must stay the installed ONNX
+# Runtime. Any later pip install that pulls plain onnxruntime replaces it without a word, and the
+# GPU would go unused. The check takes about a second; the repair only redoes that one package.
+$DmlMarker = Join-Path $Venv "musifind-directml.txt"
+if ((Test-Path $DmlMarker) -and (Test-Path $Py)) {
+    $dmlOk = (& $Py -c "import onnxruntime as o; print('DmlExecutionProvider' in o.get_available_providers())" 2>$null | Out-String).Trim()
+    if ($dmlOk -eq "True") {
+        Good "Graphics card runtime (ONNX Runtime with DirectML) is ready."
+    } else {
+        Warn "The graphics card runtime (onnxruntime-directml) was replaced by another install. Repairing it."
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root "scripts\setup-windows.ps1") -RepairOnnxRuntime
+        if ($LASTEXITCODE -eq 0) { Good "Graphics card runtime repaired." }
+        else { Warn "The repair failed, so isolation uses the CPU for now. Run the launcher with -Setup to fix it." }
+    }
 }
 
 # The web page is rebuilt (about a minute) whenever its source changed, e.g. after an update.

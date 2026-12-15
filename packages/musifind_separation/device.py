@@ -10,11 +10,16 @@ Environment variables (all optional):
                       auto picks CUDA, then Apple MPS, then CPU. "cuda" also covers AMD GPUs
                       through PyTorch's ROCm build (Linux, and Windows 11 for RX 7000/9000),
                       which PyTorch exposes under the same name.
-                      "directml" (Windows, experimental) uses any DirectX 12 GPU through
-                      torch-directml, e.g. Radeon RX 6000 cards that ROCm does not support.
-                      Only the RoFormer transformer runs on the GPU there; its STFT and the
-                      Demucs models stay on the CPU. auto picks it after CUDA and MPS when
-                      torch-directml is installed. If it fails, separation retries on the CPU.
+                      "directml" (Windows) uses any DirectX 12 GPU through ONNX Runtime's
+                      DirectML provider (package onnxruntime-directml), e.g. Radeon RX 6000
+                      cards that ROCm does not support. BS-RoFormer SW runs there in fp16
+                      (see roformer_onnx.py); its STFT, and the Demucs models, stay on the
+                      CPU. auto picks it after CUDA and MPS when onnxruntime-directml is
+                      installed. If it fails, separation retries on the CPU.
+  MUSIFIND_SEPARATION_BACKEND  auto (default) | onnx | torch
+                      How BS-RoFormer SW is run. auto = ONNX Runtime on DirectML and on the
+                      CPU (same output as PyTorch, ~20% faster on the CPU), PyTorch on CUDA
+                      and MPS. onnx is only used on DirectML or the CPU.
   MUSIFIND_PRECISION  auto (default) | fp32 | autocast | fp16
                       auto = autocast on CUDA, fp32 elsewhere. autocast runs the big matrix
                       products in half precision and keeps the numerically sensitive parts
@@ -38,6 +43,7 @@ from functools import lru_cache
 log = logging.getLogger("musifind_separation")
 
 DEVICES = ("auto", "cuda", "mps", "directml", "cpu")
+BACKENDS = ("auto", "onnx", "torch")
 PRECISIONS = ("auto", "fp32", "autocast", "fp16")
 
 
@@ -49,14 +55,18 @@ def _env(name: str, allowed: tuple[str, ...], default: str) -> str:
 
 
 def _directml_available() -> bool:
-    try:
-        import torch_directml
-        return bool(torch_directml.is_available())
-    except Exception:  # noqa: BLE001 - not installed, or no DirectX 12 device
-        return False
+    """ONNX Runtime with the DirectML provider (pip package onnxruntime-directml)."""
+    from .roformer_onnx import dml_available
+    return dml_available()
+
+
+def _onnx_available() -> bool:
+    from .roformer_onnx import available_providers
+    return "CPUExecutionProvider" in available_providers()
 
 
 _forced_cpu = False
+_onnx_broken = False
 
 
 def force_cpu() -> None:
@@ -64,6 +74,41 @@ def force_cpu() -> None:
     global _forced_cpu
     _forced_cpu = True
     device.cache_clear()
+
+
+def disable_onnx() -> None:
+    """Use PyTorch for the rest of the process (after ONNX Runtime itself failed)."""
+    global _onnx_broken
+    _onnx_broken = True
+
+
+def backend() -> str:
+    """How BS-RoFormer SW runs: 'onnx' (ONNX Runtime) or 'torch'."""
+    want = _env("MUSIFIND_SEPARATION_BACKEND", BACKENDS, "auto")
+    dev = device()
+    if dev == "directml":
+        return "onnx"  # the only way this package uses DirectML
+    if dev != "cpu" or want == "torch" or _onnx_broken:
+        return "torch"
+    if want == "onnx" or _onnx_available():
+        return "onnx"
+    return "torch"
+
+
+@lru_cache(maxsize=1)
+def gpu_name() -> str:
+    """Display adapter name(s) on Windows (for DirectML), '' if unknown."""
+    if platform.system() != "Windows":
+        return ""
+    import subprocess
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                              "(Get-CimInstance Win32_VideoController).Name"],
+                             capture_output=True, text=True, timeout=15).stdout
+        names = [ln.strip() for ln in out.splitlines() if ln.strip()]
+        return ", ".join(names)
+    except Exception:  # noqa: BLE001 - informational only
+        return ""
 
 
 @lru_cache(maxsize=1)
@@ -78,10 +123,11 @@ def device() -> str:
     mps = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
     if want == "directml":
         if not _directml_available():
-            raise RuntimeError("MUSIFIND_DEVICE=directml but torch-directml is not installed or finds no GPU.")
+            raise RuntimeError("MUSIFIND_DEVICE=directml but ONNX Runtime has no DirectML provider. "
+                               "Install it with: pip uninstall -y onnxruntime && pip install onnxruntime-directml")
         return "directml"
     if want == "auto" and not cuda and not mps and _directml_available():
-        log.warning("Using DirectML (experimental) for separation.")
+        log.warning("Using the GPU through DirectML (ONNX Runtime) for separation.")
         return "directml"
     if want == "cuda" and not cuda:
         raise RuntimeError("MUSIFIND_DEVICE=cuda but PyTorch cannot see a CUDA GPU. " + gpu_hint())
@@ -106,8 +152,11 @@ def precision() -> str:
     p = _env("MUSIFIND_PRECISION", PRECISIONS, "auto")
     if p == "auto":
         return "autocast" if device() == "cuda" else "fp32"
-    if p != "fp32" and device() in ("cpu", "directml"):
-        return "fp32"  # CPU: slower and less accurate; DirectML: autocast unsupported
+    if device() == "directml":
+        from .roformer_onnx import precision as onnx_precision
+        return onnx_precision(on_gpu=True)  # MUSIFIND_ONNX_PRECISION; fp16 unless set
+    if p != "fp32" and device() == "cpu":
+        return "fp32"  # CPU: slower and less accurate
     return p
 
 
@@ -132,12 +181,6 @@ def gpu_hint() -> str:
     if torch.cuda.is_available():
         return ""
     if not shutil.which("nvidia-smi"):
-        try:
-            import torch_directml  # noqa: F401
-            if not _directml_available():
-                return "torch-directml is installed but finds no DirectX 12 GPU. Update the graphics driver."
-        except ImportError:
-            pass
         if getattr(torch.version, "hip", None):
             return (f"PyTorch is the AMD ROCm build (HIP {torch.version.hip}) but cannot use the GPU. "
                     "Check that the card is on AMD's supported list and the Adrenalin driver is current.")
@@ -159,10 +202,10 @@ def describe() -> dict:
          "torch": torch.__version__, "torch_cuda": torch.version.cuda}
     if hip:
         d["torch_rocm"] = hip
+    d["backend"] = backend()
     if d["device"] == "directml":
-        import torch_directml
-        d["gpu_backend"] = "DirectML (experimental)"
-        d["gpu"] = torch_directml.device_name(torch_directml.default_device())
+        d["gpu_backend"] = "DirectML (ONNX Runtime)"
+        d["gpu"] = gpu_name() or "DirectX 12 GPU"
     if d["device"] == "cuda":
         d["gpu_backend"] = "ROCm (AMD)" if hip else "CUDA (NVIDIA)"
         props = torch.cuda.get_device_properties(0)

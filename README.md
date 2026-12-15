@@ -61,6 +61,32 @@ Extra options, for when you need them (run these from PowerShell inside the Musi
 | `.\"Start MusiFind.bat" -Cpu` | Installs and uses the CPU version (also `-Gpu`, `-Amd`, `-DirectML`); remembered afterwards |
 | `.\"Start MusiFind.bat" -Port 8001` | Uses another port |
 
+#### AMD Radeon (RX 6000 etc.)
+
+Radeons that AMD's ROCm does not support on Windows (RX 6000 series such as the RX 6600 XT, and
+other DirectX 12 cards such as Intel Arc) run isolation through ONNX Runtime's DirectML. The
+launcher picks this by itself; nothing to choose.
+
+What to expect:
+
+* After an update, the launcher runs setup once more (a few minutes). It installs the
+  graphics card runtime (`onnxruntime-directml`) as its very last step and checks it at every
+  start, repairing it by itself if anything replaced it.
+* The **first** song after that is slower to start: MusiFind prepares the isolation model for the
+  graphics card (about a minute) and checks its accuracy (15 to 30 seconds). This happens once;
+  it uses about 1.1 GB of extra disk space in the `models` folder.
+* If the graphics card fails, isolation carries on with the CPU by itself.
+
+**Measure it:** after MusiFind has been set up once, double-click **`Benchmark GPU.bat`** in the
+MusiFind folder. It checks which device will be used, opens a window to pick a song (any MP3 or
+WAV, 3 to 4 minutes is ideal), and times the isolation on the graphics card and on the CPU. That
+takes 10 to 20 minutes, mostly for the two CPU runs. The result appears in a green **RESULT** box, for example
+`3:12 song: separation ... on AMD Radeon RX 6600 XT (...), the CPU would take ...`.
+
+**What to send back:** the window opens the `benchmark-results` folder at the end. Send the two
+newest files in it, `benchmark-<date>.json` and `benchmark-<date>.txt` (the second is the text of
+the window, including any error).
+
 ### Mac
 
 **Get it** (one time). Open Terminal (press Cmd+Space, type *Terminal*, press Enter) and run:
@@ -148,9 +174,11 @@ Tested layout: Windows 10/11, PowerShell, optional NVIDIA or AMD GPU.
    It finds an NVIDIA GPU automatically (`nvidia-smi`) and then installs the CUDA build of
    PyTorch **before** anything else, so the GPU is actually used. With a supported AMD Radeon
    (RX 7000 / 9000 series, Windows 11) it installs AMD's ROCm build of PyTorch instead; update
-   the AMD Adrenalin driver to 26.2.2 or newer first. Older Radeons such as the RX 6600 XT get
-   the experimental DirectML mode, which falls back to the CPU by itself if it fails. Near the end it prints
-   `OK: separation will run on ...` when the GPU will be used. Force a mode with `-Gpu`, `-Amd` or `-Cpu`.
+   the AMD Adrenalin driver to 26.2.2 or newer first. Older Radeons such as the RX 6600 XT (and
+   Intel Arc) get DirectML mode: PyTorch for the CPU plus `onnxruntime-directml`, installed last
+   (see **AMD Radeon (RX 6000 etc.)** above); it falls back to the CPU by itself if it fails. Near
+   the end it prints `OK: separation will run on ...` when the GPU will be used. Force a mode with
+   `-Gpu`, `-Amd`, `-DirectML` or `-Cpu`.
 4. Start MusiFind:
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\run-windows.ps1

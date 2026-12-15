@@ -316,7 +316,7 @@ def _compute_info(backend: str) -> dict:
         if "@" in backend:
             info["overlap"] = float(backend.partition("@")[2])
         return {k: v for k, v in info.items()
-                if k in ("device", "precision", "torch_compile", "gpu", "warning", "overlap")}
+                if k in ("device", "backend", "gpu_backend", "precision", "torch_compile", "gpu", "warning", "overlap")}
     except Exception:  # noqa: BLE001 - informational only
         return {}
 
