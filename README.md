@@ -55,7 +55,8 @@ do all of the setup and start-up steps below for you.
    It finds an NVIDIA GPU automatically (`nvidia-smi`) and then installs the CUDA build of
    PyTorch **before** anything else, so the GPU is actually used. With a supported AMD Radeon
    (RX 7000 / 9000 series, Windows 11) it installs AMD's ROCm build of PyTorch instead; update
-   the AMD Adrenalin driver to 26.2.2 or newer first. Near the end it prints
+   the AMD Adrenalin driver to 26.2.2 or newer first. Older Radeons such as the RX 6600 XT get
+   the experimental DirectML mode, which falls back to the CPU by itself if it fails. Near the end it prints
    `OK: separation will run on ...` when the GPU will be used. Force a mode with `-Gpu`, `-Amd` or `-Cpu`.
 4. Start MusiFind:
    ```powershell

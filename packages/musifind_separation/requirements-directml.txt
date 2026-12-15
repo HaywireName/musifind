@@ -1,0 +1,17 @@
+# EXPERIMENTAL: Windows GPUs without CUDA or ROCm support (e.g. Radeon RX 6000 series, Intel Arc),
+# through Microsoft's torch-directml. torch-directml's last release pins PyTorch 2.4.1.
+# Only the BS-RoFormer transformer runs on the GPU; STFT and Demucs stay on the CPU.
+# If DirectML fails during a job, separation switches to the CPU by itself.
+#   pip install -r requirements-directml.txt
+#   python -m musifind_separation.benchmark --check
+#   python -m musifind_separation.benchmark song.mp3 --compare-cpu   # is the GPU actually faster?
+# System: ffmpeg and ffprobe on PATH. Python 3.12.
+torch==2.4.1
+torchaudio==2.4.1
+torch-directml==0.2.5.dev240914
+demucs==4.1.0
+audio-separator[cpu]==0.49.1   # RoFormer runs in PyTorch; the [dml] extra's onnxruntime-directml would clash with Basic Pitch's onnxruntime
+audioread
+librosa>=0.10
+soundfile>=0.12
+numpy>=1.26
