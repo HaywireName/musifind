@@ -188,6 +188,9 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
         for i, s0 in enumerate(starts):
             if cancel and cancel():
                 raise Cancelled()
+            _wait_if_held(cancel)  # a guitar quick draft has the processor (fast_guitar)
+            if cancel and cancel():
+                raise Cancelled()
             part = x_all[:, s0: s0 + chunk]
             length = part.shape[-1]
             out = self._run_roformer_model(part.to(device)).float().cpu()
@@ -203,6 +206,11 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
                 on_partial(final, snapshot)
     result /= counter.clamp(min=1e-10)
     return {k: result[i].numpy() for i, k in enumerate(instruments)}
+
+
+def _wait_if_held(cancel):
+    from .fast_guitar import wait_if_held
+    wait_if_held(cancel)
 
 
 def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = None,

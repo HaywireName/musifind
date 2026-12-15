@@ -87,3 +87,23 @@ Per-track numbers are in `transcription_after_guitar_model.json`.
 
 Caveats: 4 real mixes and 3 synthetic songs is a small test set. GuitarSet is jazz, funk, bossa nova,
 rock, and singer-songwriter on one acoustic guitar. Distorted electric guitar is not covered by any real test yet.
+
+## Finding 5: a quick guitar draft from htdemucs_6s (fast path, Dec 15)
+
+`fast_path_eval.py` feeds the guitar-fl transcriber three kinds of audio and times each step
+(4-core CPU, results in `fast_path_results.json`). Mean note F1 / separation time per ~25 s clip:
+
+| Audio fed to the transcriber | Real mixes (4) | Synthetic (3) | Separation | Invented notes, no-guitar versions |
+|---|---|---|---|---|
+| BS-RoFormer SW guitar stem (current) | **0.882** | 0.908 / 0* / 1.0 | ~50 s | 0 |
+| htdemucs_6s guitar stem | 0.832 | 0.844 / 0.821 / 0.862 | **~7 s** | 0 |
+| Full mix, no separation | 0.508 | 0.805 / 0.817 / 0.749 | 0 s | 109-329 per minute |
+
+\* SW filed the rock guitar under "other"; in the app the guitar backup recovers it (F1 0.99, Finding 2).
+
+Transcribing the mix directly is rejected: it writes piano and vocal lines as guitar.
+htdemucs_6s is 7x faster for about 0.05 less F1, so the app now shows it as a labelled quick
+draft (first 30 s, then the whole song) and replaces it with the SW score when that is ready
+(`musifind_separation/fast_guitar.py`). Splitting Demucs chunks across 4 worker threads
+(1 torch thread each) took a 3 min song from 49 s to 43 s; 4 worker processes reached 41 s
+but are not worth the extra memory and Windows process start-up.

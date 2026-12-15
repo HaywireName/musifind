@@ -41,6 +41,9 @@ class Settings:
     prefetch: bool = field(default_factory=lambda: os.environ.get("MUSIFIND_PREFETCH", "1").strip().lower() not in ("0", "false", "no"))
     # Show the start of the score while the rest of the song is still being separated.
     early_preview: bool = field(default_factory=lambda: os.environ.get("MUSIFIND_EARLY_PREVIEW", "1").strip().lower() not in ("0", "false", "no"))
+    # Guitar: show a quick draft score (fast htdemucs_6s stem) first, then replace it with the
+    # accurate BS-RoFormer SW score when that finishes. See musifind_separation/fast_guitar.py.
+    guitar_draft: bool = field(default_factory=lambda: os.environ.get("MUSIFIND_GUITAR_DRAFT", "1").strip().lower() not in ("0", "false", "no"))
     # Directory with the built frontend to serve (optional).
     frontend_dist: str = field(default_factory=lambda: os.environ.get("MUSIFIND_FRONTEND_DIST", ""))
 

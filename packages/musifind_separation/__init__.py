@@ -10,9 +10,11 @@ from .errors import SeparationError
 from .audio import AudioError, AudioInfo, probe
 from .separate import INSTRUMENTS, QUALITY, IsolationResult, isolate, prefetch, get_model
 from .presence import analyze_presence
+from .fast_guitar import draft_isolate, hold_main_model, is_cached
 
 __all__ = ["SeparationError", "AudioError", "AudioInfo", "probe", "INSTRUMENTS", "QUALITY",
-           "IsolationResult", "isolate", "prefetch", "analyze_presence", "get_model", "preload", "compute_info"]
+           "IsolationResult", "isolate", "prefetch", "analyze_presence", "get_model", "preload", "compute_info",
+           "draft_isolate", "hold_main_model", "is_cached"]
 __version__ = "0.1.0"
 
 

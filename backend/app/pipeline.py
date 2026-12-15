@@ -151,6 +151,44 @@ def isolate(audio_wav: Path, instrument: str, cache_dir: Path, quality: str, pro
         ) from e
 
 
+def draft_available(instrument: str) -> bool:
+    """True when the separation package offers a quick draft for this instrument."""
+    if instrument != "guitar":
+        return False
+    try:
+        return callable(getattr(_load("musifind_separation"), "draft_isolate", None))
+    except PipelineError:
+        return False
+
+
+def isolation_cached(audio_wav: Path, instrument: str, cache_dir: Path, quality: str) -> bool:
+    try:
+        fn = getattr(_load("musifind_separation"), "is_cached", None)
+        return bool(callable(fn) and fn(str(audio_wav), instrument, str(cache_dir), quality))
+    except Exception:  # noqa: BLE001 - only an optimisation hint
+        return False
+
+
+def hold_main_model():
+    """Context manager pausing a running main-model separation while the draft runs."""
+    import contextlib
+    try:
+        fn = getattr(_load("musifind_separation"), "hold_main_model", None)
+    except PipelineError:
+        fn = None
+    return fn() if callable(fn) else contextlib.nullcontext()
+
+
+def draft_isolate(audio_wav: Path, instrument: str, cache_dir: Path, progress: Progress,
+                  on_preview: Callable[[Any], None] | None = None):
+    mod = _load("musifind_separation")
+    try:
+        return _call(mod.draft_isolate, str(audio_wav), instrument, cache_dir=str(cache_dir),
+                     progress=lambda f, m="": progress(f, m), on_preview=on_preview)
+    except Exception as e:  # noqa: BLE001
+        raise PipelineError(_user_message(e) or "The quick draft failed.", code="draft_failed") from e
+
+
 def prefetch(audio_wav: Path, cache_dir: Path, cancel: Callable[[], bool]) -> bool:
     """Separate ahead of time (all stems), if the separation package supports it."""
     try:
