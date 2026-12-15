@@ -26,16 +26,30 @@ announcing wait times.
   DirectML (below). On Linux use the ROCm wheels from https://pytorch.org/get-started/locally/. Use
   `requirements.txt` (not `requirements-gpu.txt`) on AMD: the separation models run in PyTorch, and
   onnxruntime-gpu is NVIDIA-only.
-* **DirectML (experimental, Windows):** for DirectX 12 GPUs that neither CUDA nor ROCm supports,
-  such as the Radeon RX 6000 series or Intel Arc. It uses `requirements-directml.txt`, with
-  Microsoft's torch-directml, whose last release (2024) pins PyTorch 2.4.1. The separation results
-  on PyTorch 2.4.1 matched the newer versions exactly on the test song (guitar SDR 10.56 dB both
-  ways). Only the RoFormer transformer runs on the GPU. Its STFT and the Demucs models run on the
-  CPU, and precision stays fp32, so the speedup is smaller than with CUDA and **has not been
-  measured**. Run `python -m musifind_separation.benchmark song.mp3 --compare-cpu` to see whether it
-  actually beats the CPU on your card. If DirectML fails while loading or during a job, separation
-  logs it and switches to the CPU for the rest of the process. `MUSIFIND_DEVICE=cpu` turns it off.
-  Not for production servers.
+* **DirectML (Windows):** for DirectX 12 GPUs that neither CUDA nor ROCm supports, such as the
+  Radeon RX 6000 series (e.g. RX 6600 XT) or Intel Arc. BS-RoFormer SW runs there through ONNX
+  Runtime's DirectML provider (package `onnxruntime-directml`, 1.24.4), not PyTorch: on first use it
+  is exported to ONNX (about a minute, needs the `onnx` package, ~1.1 GB next to the checkpoint in
+  `MUSIFIND_MODEL_DIR`), then runs on the GPU in fp16. A one-time self-check (15 to 30 s) compares
+  the GPU's fp16 output with fp32 on the CPU and switches to fp32 if any stem agrees by less than
+  30 dB. The STFT, mask multiply and Demucs models stay on the CPU. torch-directml is not used, and
+  PyTorch is the normal current CPU build from PyPI. Install `requirements-directml.txt` with the
+  other requirements, then, **as the very last step**, `pip uninstall -y onnxruntime
+  onnxruntime-directml` and `pip install onnxruntime-directml==1.24.4`: it provides the same
+  `onnxruntime` module as the plain package that audio-separator and Basic Pitch pull in (its CPU
+  provider keeps serving Basic Pitch), so any later `pip install` that brings `onnxruntime` back
+  silently disables the GPU. `scripts\setup-windows.ps1` does all of this (picked automatically for
+  those cards, `-DirectML` forces it), and `Start MusiFind.bat` checks
+  `'DmlExecutionProvider' in onnxruntime.get_available_providers()` at every start and reinstalls
+  it if needed. `python -m musifind_separation.benchmark --check` says whether DirectML will be used;
+  `python -m musifind_separation.benchmark song.mp3 --compare-cpu --out bench.json` (or
+  double-clicking `Benchmark GPU.bat`) times it against the CPU and ends with a `SUMMARY` line. If
+  DirectML fails while loading or during a job, separation logs it and continues on the CPU with
+  ONNX Runtime, then PyTorch. Settings: `MUSIFIND_DEVICE=directml` forces it and `cpu` turns it off,
+  `MUSIFIND_SEPARATION_BACKEND` (`auto` | `onnx` | `torch`), `MUSIFIND_ONNX_PRECISION` (`auto` |
+  `fp16` | `fp32`), `MUSIFIND_ONNX_BATCH` (chunks per GPU call, default 1) and
+  `MUSIFIND_DML_DEVICE` (DirectX adapter index, default 0, for machines with several GPUs).
+  Meant for desktops; not for production servers.
 
 ## Install (GPU variants)
 
@@ -69,6 +83,10 @@ What uses the GPU:
 | Variable | Default | What it does |
 |---|---|---|
 | `MUSIFIND_DEVICE` | `auto` | `cuda` (also AMD ROCm), `mps`, `directml` or `cpu` to force a device. `cuda` fails loudly if the GPU is unusable instead of silently using the CPU. |
+| `MUSIFIND_SEPARATION_BACKEND` | `auto` | How BS-RoFormer SW runs: `auto` = ONNX Runtime on DirectML and the CPU, PyTorch on CUDA and MPS. `onnx` or `torch` forces one (ONNX only applies to DirectML and the CPU). |
+| `MUSIFIND_ONNX_PRECISION` | `auto` | ONNX Runtime precision: `auto` = fp16 on DirectML (kept only if the one-time self-check agrees with fp32 by 30 dB or more), fp32 on the CPU. |
+| `MUSIFIND_ONNX_BATCH` | `1` | Chunks per DirectML call (1 to 8). Higher can be faster on cards with more memory. |
+| `MUSIFIND_DML_DEVICE` | `0` | DirectX adapter index DirectML uses, for machines with more than one GPU. |
 | `MUSIFIND_PRECISION` | `auto` | `auto` uses `autocast` on CUDA and `fp32` elsewhere. `autocast` runs the large matrix products in half precision and keeps the sensitive parts (STFT, normalization, softmax) in fp32. `fp16` converts the whole RoFormer to half precision, which is the fastest option and changes the numbers the most. `fp32` is the exact reference. |
 | `MUSIFIND_OVERLAP` | `auto` | Chunk overlap of BS-RoFormer. `auto` = 1 on the CPU (chunks side by side, 1.8x faster, 0.1 to 0.4 dB lower SDR on the test songs) and 2 on a GPU (the model's own setting). The `high` quality always uses 2. |
 | `MUSIFIND_TORCH_COMPILE` | `0` | `1` compiles the RoFormer blocks with `torch.compile`. Linux only, because Windows has no official Triton. It adds a warm-up of a minute or more when the worker starts. |

@@ -15,7 +15,11 @@ precision handling are kept, but the chunk loop is our own so that
     can show the start of the score early (on_partial),
   * a running separation can be cancelled between chunks (cancel),
   * rotary position embeddings use cached cos/sin tables (same numbers, ~14%
-    less CPU time per chunk).
+    less CPU time per chunk),
+  * the network itself can run through ONNX Runtime (roformer_onnx.py): on any DirectX 12
+    GPU via DirectML (Radeon RX 6000 etc.), and on the CPU, where it gives the same output
+    as PyTorch about 20% faster. device.backend() decides; failures fall back
+    DirectML -> ONNX CPU -> PyTorch CPU.
 """
 from __future__ import annotations
 
@@ -66,14 +70,7 @@ def _get_separator():
             from audio_separator.separator import Separator
             Path(MODEL_DIR).mkdir(parents=True, exist_ok=True)
             from . import device as D
-            try:
-                s = _build(Separator, D)
-            except (Exception, SystemExit):  # audio-separator calls sys.exit() on some load errors
-                if D.device() != "directml":
-                    raise
-                log.exception("Loading BS-RoFormer SW on DirectML failed; using the CPU")
-                D.force_cpu()
-                s = _build(Separator, D)
+            s = _build(Separator, D)
             mi = s.model_instance
             if getattr(mi, "is_roformer", False) and len(mi.model_data_cfgdict.training.instruments) > 1 \
                     and not mi.model_data_cfgdict.training.target_instrument:
@@ -84,16 +81,31 @@ def _get_separator():
         return _sep
 
 
+def _onnx_runner(mi):
+    """The ONNX Runtime runner for the loaded model, on DirectML or the CPU (created once)."""
+    from . import device as D
+    from . import roformer_onnx as O
+    provider = "DmlExecutionProvider" if D.device() == "directml" else "CPUExecutionProvider"
+    cfg = mi.model_data_cfgdict
+    seg = mi.segment_size if mi.override_model_segment_size else cfg.inference.dim_t
+    return O.get_runner(mi.model_run, Path(MODEL_DIR) / MODEL_FILE, int(seg), provider)
+
+
 def _build(Separator, D):
-    """Create the separator for the current device/precision and load BS-RoFormer SW."""
-    prec = D.precision()
+    """Create the separator for the current device/precision and load BS-RoFormer SW.
+
+    With the ONNX backend (DirectML or CPU) the PyTorch model is only loaded on the CPU, as the
+    source of the weights for the one-time ONNX export and for the STFT settings.
+    """
     dev = D.device()
+    onnx = D.backend() == "onnx"
+    prec = "fp32" if onnx else D.precision()
     s = Separator(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_format="WAV",
                   normalization_threshold=NORMALIZATION_PEAK,
                   use_autocast=prec == "autocast", use_native_fp16=prec == "fp16",
-                  use_torch_compile=D.torch_compile(), use_directml=dev == "directml")
-    if dev == "cpu" and s.torch_device.type != "cpu":
-        # MUSIFIND_DEVICE=cpu: audio-separator picks the GPU on its own; honour the override.
+                  use_torch_compile=D.torch_compile() and not onnx, use_directml=False)
+    if (dev in ("cpu", "directml") or onnx) and s.torch_device.type != "cpu":
+        # CPU / ONNX: audio-separator picks a GPU on its own; honour the override.
         import torch
         s.torch_device = torch.device("cpu")
         s.onnx_execution_provider = ["CPUExecutionProvider"]
@@ -179,23 +191,32 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
     cb = getattr(_tls, "cb", None)
     on_partial = getattr(_tls, "on_partial", None)
     cancel = getattr(_tls, "cancel", None)
+    from . import device as D
+    runner = _onnx_runner(self) if D.backend() == "onnx" else None
+    batch = runner.batch if runner is not None else 1
 
     def snapshot(upto: int) -> dict:
         c = counter[:upto].clamp(min=1e-10)
         return {k: (result[i, :, :upto] / c).numpy().copy() for i, k in enumerate(instruments)}
 
     with torch.no_grad():
-        for i, s0 in enumerate(starts):
+        for g in range(0, len(starts), batch):
+            group = starts[g: g + batch]
             if cancel and cancel():
                 raise Cancelled()
-            part = x_all[:, s0: s0 + chunk]
-            length = part.shape[-1]
-            out = self._run_roformer_model(part.to(device)).float().cpu()
-            if _release_dml is not None:
-                _release_dml(device)
-            safe = min(length, out.shape[-1], chunk)
-            result[..., s0: s0 + safe] += out[..., :safe] * window[:safe]
-            counter[s0: s0 + safe] += window[:safe]
+            parts = [x_all[:, s0: s0 + chunk] for s0 in group]
+            if runner is not None:
+                outs = list(runner.run(torch.stack(parts)).float())
+            else:
+                outs = [self._run_roformer_model(parts[0].to(device)).float().cpu()]
+                if _release_dml is not None:
+                    _release_dml(device)
+            for j, (s0, part, out) in enumerate(zip(group, parts, outs)):
+                length = part.shape[-1]
+                safe = min(length, out.shape[-1], chunk)
+                result[..., s0: s0 + safe] += out[..., :safe] * window[:safe]
+                counter[s0: s0 + safe] += window[:safe]
+            i = g + len(group) - 1
             if cb:
                 cb((i + 1) / len(starts))
             if on_partial:
@@ -238,20 +259,26 @@ def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = 
             finally:
                 _tls.cb = _tls.on_partial = _tls.cancel = _tls.overlap = None
 
-    try:
-        out = run(sep)
-    except Cancelled:
-        raise
-    except Exception:
-        if D.device() != "directml":
+    while True:
+        try:
+            out = run(sep)
+            break
+        except Cancelled:
             raise
-        # Experimental DirectML failed (unsupported op, out of GPU memory): use the CPU from now on.
-        log.exception("BS-RoFormer SW failed on DirectML; switching separation to the CPU")
-        D.force_cpu()
-        reset()
-        if progress:
-            progress(0.0)
-        out = run(_get_separator())
+        except Exception:
+            if D.device() == "directml":
+                # DirectML failed (unsupported op, out of GPU memory, driver): CPU from now on.
+                log.exception("BS-RoFormer SW failed on the DirectML GPU; switching separation to the CPU")
+                D.force_cpu()
+            elif D.backend() == "onnx":
+                log.exception("BS-RoFormer SW failed in ONNX Runtime on the CPU; switching to PyTorch")
+                D.disable_onnx()
+            else:
+                raise
+            reset()
+            if progress:
+                progress(0.0)
+            sep = _get_separator()
     stems = {}
     n = x.shape[1]
     for k, v in out.items():
@@ -267,17 +294,41 @@ def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = 
 
 
 def describe() -> dict:
-    """Device and precision audio-separator actually resolved for the loaded model."""
+    """Device and precision actually used for the loaded model."""
+    from . import device as D
+    from . import roformer_onnx as O
     sep = _get_separator()
     m = sep.model_instance
+    if D.backend() == "onnx":
+        r = _onnx_runner(m)
+        return {"device": "directml" if r.on_gpu else "cpu", **O.describe(), "torch_compile": False,
+                "overlap": overlap()}
     return {"device": getattr(getattr(m, "torch_device", sep.torch_device), "type", str(sep.torch_device)),
+            "backend": "torch",
             "precision": getattr(m, "effective_precision", None) or getattr(sep, "effective_precision", None),
             "torch_compile": bool(getattr(m, "effective_torch_compile", False)),
             "overlap": overlap()}
 
 
 def preload():
-    _get_separator()
+    """Load the model; with ONNX also export (first run only) and open the session, so the
+    first job does not pay for it. A DirectML failure here switches to the CPU right away."""
+    from . import device as D
+    while True:
+        sep = _get_separator()
+        if D.backend() != "onnx":
+            return
+        try:
+            _onnx_runner(sep.model_instance)
+            return
+        except Exception:
+            if D.device() == "directml":
+                log.exception("Could not start BS-RoFormer SW on the DirectML GPU; using the CPU")
+                D.force_cpu()
+            else:
+                log.exception("Could not start BS-RoFormer SW in ONNX Runtime; using PyTorch")
+                D.disable_onnx()
+            reset()
 
 
 def reset():
@@ -287,4 +338,6 @@ def reset():
         _sep = None
         _rot_cache.clear()
     from . import device as D
+    from . import roformer_onnx
+    roformer_onnx.reset()
     D.empty_cache()

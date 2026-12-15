@@ -25,3 +25,6 @@ models/
 .idea/
 .vscode/
 .env
+
+# GPU benchmark output (Benchmark GPU.bat)
+benchmark-results/
