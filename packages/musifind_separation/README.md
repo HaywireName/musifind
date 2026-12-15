@@ -102,6 +102,47 @@ after picking.
 Tried and rejected: 8-bit dynamic quantization of the linear
 layers (only 10 to 15% faster on this CPU, piano -0.6 dB).
 
+### CPU bf16 and fused layers (Dec 15 2026)
+
+* **bf16 on CPUs with native bfloat16 math** (AVX512-BF16 or AMX: Intel Xeon 4th gen and
+  newer, AMD Ryzen 7000 / Zen 4 and newer). `MUSIFIND_PRECISION=auto` now picks `bf16` there
+  and keeps fp32 on other CPUs, where bf16 is emulated and slower.
+* **`fastpath.py`**: on the CPU, RMSNorm gains are folded into the next Linear, q/k/v and the
+  head gates come from one Linear, rotary is one complex multiply, and the attention output
+  projection absorbs its residual add. Output matches the unpatched model to 100+ dB.
+
+Full `roformer.separate()` at overlap 1, 3 test songs (92 s of audio), 4-core Xeon with AMX,
+4 threads, SDR in dB against the true parts (pop / rock / waltz):
+
+| setting | compute / audio | guitar | piano | drums |
+|---|---|---|---|---|
+| before (fp32) | 1.78 | 10.46 / 0.01 / 14.08 | 4.48 / 11.01 / 11.34 | 14.29 / 15.36 / 8.86 |
+| fastpath, fp32 | 1.79 | identical | identical | identical |
+| bf16, no fastpath | 1.47 | - | - | - |
+| **fastpath + bf16 (new default here)** | **1.04-1.12** | 10.46 / 0.00 / 14.06 | 4.48 / 11.02 / 11.31 | 14.29 / 15.38 / 8.86 |
+
+So 1.7x faster with no measurable quality change, but only on bf16-capable CPUs; on an
+ordinary AVX2 desktop CPU the fused layers alone gain nothing measurable end to end (they
+gained 1.26x on a single chunk in isolation, which did not carry over to the full run).
+A 3-minute song is still about 3 minutes of separation on this 4-core machine: the
+30-second target needs the GPU.
+
+Demucs (quality "fast" and the piano backup) now uses chunk overlap 0.1 instead of 0.25:
+24% less compute; htdemucs_6s SDR changed by less than its own run-to-run noise (~1 dB from
+the random shift).
+
+Also measured and not adopted (1 thread, same songs; bench scripts kept outside the repo):
+
+| option | speed vs SW | guitar SDR (pop / rock / waltz) | verdict |
+|---|---|---|---|
+| htdemucs_6s, overlap 0 | 10x faster | 6.6 / 11.7 / 5.9 (piano leak -12 dB vs -18..-31) | guitar 4-8 dB worse, piano unusable |
+| htdemucs_6s ONNX (StemSplitio export) | same as PyTorch | same | only interesting for DirectML |
+| htdemucs_6s guitar fine-tune (adityalakhani) | 10x faster | 6.7 / 11.7 / 6.4 | drums wrecked, trained on non-commercial data |
+| becruily Mel-RoFormer guitar alone on the mix | 2x faster | 2.4 / 2.3 / 3.2 | misses acoustic guitar |
+| BS-RoFormer SW exported to ONNX, onnxruntime CPU | 0.93x | identical (>73 dB) | slower on CPU; fp16 export kept for a DirectML test |
+| keep only 4 of the 6 mask estimators | 1.03x | identical | not worth losing the other stems |
+
+
 ## Measurements
 
 The test set has 8 synthetic songs with known parts. Five come from `eval/make_mixes.py` (GeneralUser GS SoundFont): acoustic, electric, no-piano, no-guitar and no-drums. Three are the shared set in `/mnt/project-files/musifind/testdata` (FluidR3: pop, rock and waltz). Every test ran end to end from a 320 kbps MP3. Synthesized instruments are cleaner than real recordings, so treat these numbers as an optimistic upper bound. Raw results are in `eval/results_*.json`.

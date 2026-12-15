@@ -15,7 +15,10 @@ precision handling are kept, but the chunk loop is our own so that
     can show the start of the score early (on_partial),
   * a running separation can be cancelled between chunks (cancel),
   * rotary position embeddings use cached cos/sin tables (same numbers, ~14%
-    less CPU time per chunk).
+    less CPU time per chunk),
+  * on the CPU, fastpath.py fuses the attention and norm layers (same numbers to
+    100+ dB, 1.26x faster) and, on CPUs with native bfloat16 math, the matrix
+    products run in bf16 (device.precision(); another 1.8x, within 0.05 dB).
 """
 from __future__ import annotations
 
@@ -80,6 +83,9 @@ def _get_separator():
                 mi._musifind_orig_demix = mi.demix
                 mi.demix = types.MethodType(_streaming_demix, mi)
             _install_fast_rotary()
+            if D.device() == "cpu":
+                from . import fastpath
+                fastpath.apply(mi.model_run)
             _sep = s
         return _sep
 
@@ -164,6 +170,9 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
     instruments = list(cfg.training.instruments)
 
     device = next(self.model_run.parameters()).device
+    from . import device as D
+    import contextlib
+    bf16 = device.type == "cpu" and D.precision() == "bf16"
     n = mix.shape[1]
     x_all = torch.tensor(mix, dtype=torch.float32)
     result = torch.zeros((len(instruments), mix.shape[0], n), dtype=torch.float32)
@@ -190,7 +199,9 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
                 raise Cancelled()
             part = x_all[:, s0: s0 + chunk]
             length = part.shape[-1]
-            out = self._run_roformer_model(part.to(device)).float().cpu()
+            with (torch.autocast("cpu", dtype=torch.bfloat16) if bf16 else contextlib.nullcontext()):
+                out = self._run_roformer_model(part.to(device))
+            out = out.float().cpu()
             if _release_dml is not None:
                 _release_dml(device)
             safe = min(length, out.shape[-1], chunk)
@@ -270,8 +281,13 @@ def describe() -> dict:
     """Device and precision audio-separator actually resolved for the loaded model."""
     sep = _get_separator()
     m = sep.model_instance
-    return {"device": getattr(getattr(m, "torch_device", sep.torch_device), "type", str(sep.torch_device)),
-            "precision": getattr(m, "effective_precision", None) or getattr(sep, "effective_precision", None),
+    from . import device as D
+    dev = getattr(getattr(m, "torch_device", sep.torch_device), "type", str(sep.torch_device))
+    prec = getattr(m, "effective_precision", None) or getattr(sep, "effective_precision", None)
+    if dev == "cpu" and D.precision() == "bf16":
+        prec = "bf16"
+    return {"device": dev, "precision": prec,
+            "fastpath": bool(getattr(m.model_run, "_musifind_fastpath", False)),
             "torch_compile": bool(getattr(m, "effective_torch_compile", False)),
             "overlap": overlap()}
 

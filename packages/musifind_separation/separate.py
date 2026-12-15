@@ -48,7 +48,7 @@ QUALITY = {
 PREVIEW_FIRST_S = 30.0
 PREVIEW_STEP_S = 60.0
 
-SEP_VERSION = "4"  # bump when separation output would change; invalidates caches
+SEP_VERSION = "5"  # bump when separation output would change; invalidates caches
 
 _models: dict = {}
 _model_lock = threading.Lock()
@@ -111,7 +111,13 @@ def _install_shim():
         da.tqdm = _TqdmShim()
 
 
-def run_demucs(x: np.ndarray, model, shifts: int = 1, overlap: float = 0.25,
+# Demucs chunk overlap. 0.1 instead of Demucs' default 0.25: 24% less compute, and on the
+# test songs htdemucs_6s guitar/piano/drums SDR moved by less than its own run-to-run noise
+# (random shift, ~1 dB) -- see README "Speed".
+DEMUCS_OVERLAP = 0.1
+
+
+def run_demucs(x: np.ndarray, model, shifts: int = 1, overlap: float = DEMUCS_OVERLAP,
                progress: Callable[[float], None] | None = None) -> dict[str, np.ndarray]:
     """Separate a (2, n) float array. Returns {source: (2, n) array}.
 
@@ -316,7 +322,7 @@ def _compute_info(backend: str) -> dict:
         if "@" in backend:
             info["overlap"] = float(backend.partition("@")[2])
         return {k: v for k, v in info.items()
-                if k in ("device", "precision", "torch_compile", "gpu", "warning", "overlap")}
+                if k in ("device", "precision", "torch_compile", "gpu", "warning", "overlap", "fastpath")}
     except Exception:  # noqa: BLE001 - informational only
         return {}
 
