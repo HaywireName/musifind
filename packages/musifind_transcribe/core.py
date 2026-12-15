@@ -18,7 +18,7 @@ from typing import Callable, Optional
 import numpy as np
 import soundfile as sf
 
-from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml
+from . import engines, drums as drums_mod, rhythm, keys, tab, musicxml, guitar_theory
 from .events import NoteEvent, DrumEvent
 from .musicxml import Head, Chord, LOW_CONF_COLOR
 
@@ -392,6 +392,7 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
                 kept.append(n)
         if instrument == "guitar":
             kept = _drop_harmonic_ghosts(kept, removed)
+            kept = guitar_theory.clean_notes(kept, removed, None)
         kept, checked = _cross_stem_filter(kept, stem, _get(isolation, "other_stems"),
                                            instrument, removed)
         source["cross_stem_checked_against"] = checked
@@ -450,8 +451,12 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     if instrument == "drums":
         for e in events:
             e.offset = e.onset
-    bar0 = rhythm.quantize(events, grid, phase_ext, get_end=(instrument != "drums"),
-                           beats_per_bar=bpb)
+    if instrument == "guitar":
+        bar0, qinfo = guitar_theory.quantize(events, grid, phase_ext, bpb)
+        result["rhythm_notation"] = qinfo
+    else:
+        bar0 = rhythm.quantize(events, grid, phase_ext, get_end=(instrument != "drums"),
+                               beats_per_bar=bpb)
     margin = round(float(margin), 3)
     result["tempo_bpm"] = round(tempo, 1)
     result["time_signature"] = f"{bpb}/4"
