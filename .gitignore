@@ -25,3 +25,6 @@ models/
 .idea/
 .vscode/
 .env
+
+# Local UI check screenshots
+frontend/e2e/out/

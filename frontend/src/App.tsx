@@ -1,15 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, Session, uploadFile } from "./api";
-import type { Instrument, Job, Result, Upload } from "./api";
+import type { Instrument, Job, PartialScore, Result, Upload } from "./api";
 import Uploader, { validateFile } from "./components/Uploader";
 import InstrumentPicker from "./components/InstrumentPicker";
-import ProcessingStatus from "./components/ProcessingStatus";
+import ProcessingStatus, { StreamingStrip } from "./components/ProcessingStatus";
 
 // The notation renderer is large; load it only when a score is ready.
 const ScoreView = lazy(() => import("./components/ScoreView"));
 
 const STORE_KEY = "musifind.session";
-type Msg = { type: "upload"; upload: Upload } | { type: "job"; job: Job };
+type Msg = { type: "upload"; upload: Upload } | { type: "job"; job: Job } | { type: "partial"; partial: PartialScore };
 
 function fmtDuration(s: number) {
   const m = Math.floor(s / 60);
@@ -28,6 +28,8 @@ export default function App() {
   const [result, setResult] = useState<Result | null>(null);
   // Early score for the part of the song separated so far (replaced by the full result).
   const [preview, setPreview] = useState<Result | null>(null);
+  // The score as it is being made (SSE "partial" events); replaced by the final result.
+  const [partial, setPartial] = useState<PartialScore | null>(null);
   const [scoreDrawing, setScoreDrawing] = useState(false);
   const [jobError, setJobError] = useState<string | null>(null);
   const uploadAbort = useRef<AbortController | null>(null);
@@ -62,7 +64,7 @@ export default function App() {
   const reset = () => {
     uploadAbort.current?.abort();
     jobAbort.current?.abort();
-    setUpload(null); setSession(null); setInstrument(null); setJob(null); setResult(null); setPreview(null); setJobError(null);
+    setUpload(null); setSession(null); setInstrument(null); setJob(null); setResult(null); setPreview(null); setPartial(null); setJobError(null);
   };
 
   const onFile = async (f: File) => {
@@ -97,7 +99,19 @@ export default function App() {
     setInstrument(inst);
     setResult(null);
     setPreview(null);
+    setPartial(null);
     setJobError(null);
+    let revision = -1;
+    let sawPartial = false;
+    const applyPartial = (p: PartialScore | null) => {
+      if (!p || ctrl.signal.aborted || typeof p.revision !== "number" || p.revision <= revision) return;
+      revision = p.revision;
+      if (!sawPartial) {
+        sawPartial = true;
+        requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+      }
+      setPartial(p);
+    };
     try {
       let j = await session.startJob(inst, opts);
       setJob(j);
@@ -109,22 +123,32 @@ export default function App() {
         session.preview(job.id).then((p) => { if (p && !ctrl.signal.aborted) setPreview(p); }).catch(() => {});
       };
       if (j.state !== "completed" && j.state !== "failed") {
+        const jobId = j.id;
+        session.partial(jobId).then(applyPartial).catch(() => {});
         await session.follow<Msg>(
-          `/jobs/${j.id}/events`,
-          async () => ({ type: "job", job: await session.job(j.id) }),
-          (m) => { if (m.type === "job") { j = m.job; setJob(m.job); loadPreview(m.job); } },
+          `/jobs/${jobId}/events`,
+          async () => {
+            session.partial(jobId).then(applyPartial).catch(() => {});
+            return { type: "job", job: await session.job(jobId) };
+          },
+          (m) => {
+            if (m.type === "job") { j = m.job; setJob(m.job); loadPreview(m.job); }
+            else if (m.type === "partial") applyPartial(m.partial);
+          },
           (m) => m.type === "job" && (m.job.state === "completed" || m.job.state === "failed"),
           ctrl.signal,
         );
       }
       if (ctrl.signal.aborted) return;
       if (j.state === "completed") {
-        setScoreDrawing(true);
+        // With a streaming score already on screen, the final one is swapped in place.
+        setScoreDrawing(!sawPartial);
         const r = await session.result(j.id);
         if (ctrl.signal.aborted) return;
         setResult(r);
         setPreview(null);
-        requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+        setPartial(null);
+        if (!sawPartial) requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       }
     } catch (e) {
       if (ctrl.signal.aborted) return;
@@ -139,7 +163,25 @@ export default function App() {
   };
 
   const busyJob = !!job && !["completed", "failed"].includes(job.state);
-  const showScore = !!result;
+  const failed = job?.state === "failed";
+  // A partial is shown through the normal score view as a Result without analysis details.
+  const partialResult = useMemo<Result | null>(() => {
+    if (!partial || !job) return null;
+    return {
+      instrument: job.instrument, mode: job.mode, quality: job.quality, is_simulated: false,
+      isolation: { model: null, confidence: null, reliable: null, warnings: [], metrics: {} },
+      transcription: { instrument: job.instrument },
+      musicxml: partial.musicxml, musicxml_tab: partial.musicxml_tab ?? null,
+      stem_preview: false, timings: {},
+    };
+  }, [partial, job?.instrument, job?.mode, job?.quality]); // eslint-disable-line react-hooks/exhaustive-deps
+  const streaming = !result && !failed && partial ? partial.measures : null;
+  const shown = result ?? (failed ? null : partialResult ?? preview);
+  const showScore = !!result || !!streaming;
+  const onFocusMeasure = useCallback(
+    (m: number) => { if (session && job) session.focus(job.id, m).catch(() => {}); },
+    [session, job?.id], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   return (
     <div className="flex min-h-screen flex-col">
@@ -190,7 +232,7 @@ export default function App() {
           <p role="alert" className="w-full max-w-3xl rounded-xl border border-red-200 bg-red-50/90 px-4 py-2.5 text-sm text-red-800">{jobError}</p>
         )}
 
-        {job && (!result || scoreDrawing) && (
+        {job && !streaming && (!result || scoreDrawing) && (
           <div className="w-full max-w-3xl">
             <ProcessingStatus
               job={job}
@@ -201,20 +243,21 @@ export default function App() {
           </div>
         )}
 
-        {preview && !result && job && session && job.state !== "failed" && (
-          <div className="w-full">
-            <Suspense fallback={<p className="text-center text-sm text-slate-500">Loading the score viewer…</p>}>
-              <ScoreView result={preview} jobId={job.id} session={session} onRendered={() => {}} />
-            </Suspense>
-          </div>
-        )}
-
-        {result && job && session && (
+        {shown && job && session && (
           <div ref={resultRef} className="w-full scroll-mt-6">
+            {streaming && <StreamingStrip job={job} ready={streaming.ready} total={streaming.total} />}
             <Suspense fallback={<p className="text-center text-sm text-slate-500">Loading the score viewer…</p>}>
-              <ScoreView result={result} jobId={job.id} session={session} onRendered={() => setScoreDrawing(false)} />
+              <ScoreView
+                key={job.id}
+                result={shown}
+                jobId={job.id}
+                session={session}
+                streaming={streaming}
+                onFocusMeasure={busyJob ? onFocusMeasure : undefined}
+                onRendered={() => result && setScoreDrawing(false)}
+              />
             </Suspense>
-            {result.quality === "standard" && instrument && !busyJob && (
+            {result && result.quality === "standard" && instrument && !busyJob && (
               <p className="mt-3 text-center text-xs text-slate-600">
                 Need the last bit of accuracy?{" "}
                 <button type="button" className="font-medium text-brand-700 underline underline-offset-2 hover:text-brand-900"

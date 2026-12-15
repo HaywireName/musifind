@@ -330,7 +330,9 @@ def _cache_root(cache_dir: str | Path, sha: str) -> Path:
 def isolate(path: str | Path, instrument: str, cache_dir: str | Path = "./musifind_cache",
             quality: str = "standard",
             progress: Callable[[float, str], None] | None = None,
-            on_preview: Callable[["IsolationResult"], None] | None = None) -> IsolationResult:
+            on_preview: Callable[["IsolationResult"], None] | None = None,
+            on_segment: Callable[[dict], None] | None = None,
+            priority: Callable[[], float | None] | None = None) -> IsolationResult:
     """Isolate one instrument from a recording and score the isolation.
 
     progress(fraction, message): fraction is real work done (0..1). Separation
@@ -344,6 +346,13 @@ def isolate(path: str | Path, instrument: str, cache_dir: str | Path = "./musifi
     is sent when the main model looks like it misfiled the instrument (the final
     result then uses the backup model) or the song is too short to gain anything.
 
+    on_segment(seg): optional, for the streaming score. Called on the separation
+    thread after each chunk with the newly finished range: {start_s, end_s, stem_wav,
+    mix_wav, other_stems} (wavs hold exactly that range). Stops (for the rest of the
+    run) if the main model looks like it misfiled the instrument; the caller then
+    gets the rest from the final stem. priority() is accepted for future
+    out-of-order chunk scheduling (unused: on CPU, parallel chunks gave no gain).
+
     If another call (e.g. prefetch()) is already separating the same file with the
     same model, this call joins it instead of starting a second run.
     Raises SeparationError (or its subclass AudioError) with a user-safe message.
@@ -354,7 +363,8 @@ def isolate(path: str | Path, instrument: str, cache_dir: str | Path = "./musifi
     if quality not in QUALITY:
         raise SeparationError("bad_quality", f"Quality must be one of: {', '.join(QUALITY)}.")
     try:
-        return _isolate(path, instrument, cache_dir, quality, progress or (lambda f, m: None), on_preview)
+        return _isolate(path, instrument, cache_dir, quality, progress or (lambda f, m: None), on_preview,
+                        on_segment)
     except SeparationError:
         raise
     except MemoryError as e:
@@ -551,7 +561,7 @@ def _make_preview(instrument, quality, backend, stem_name, x, root, tag, info, t
     return r
 
 
-def _isolate(path, instrument, cache_dir, quality, p, on_preview=None) -> IsolationResult:
+def _isolate(path, instrument, cache_dir, quality, p, on_preview=None, on_segment=None) -> IsolationResult:
     t0 = time.time()
     p(0.0, "Reading audio")
     info = A.probe(path)
@@ -574,7 +584,37 @@ def _isolate(path, instrument, cache_dir, quality, p, on_preview=None) -> Isolat
     n_total = x.shape[1]
     nxt = {"at": int(PREVIEW_FIRST_S * A.TARGET_SR)}
 
+    seg = {"from": 0, "off": False}
+
+    def segment(n_final, get):
+        """Report the newly finished range [from, n_final) to on_segment (streaming score).
+        Stops for good when the main model looks like it misfiled the instrument, because
+        the final stem will then come from a backup model."""
+        if on_segment is None or seg["off"] or n_final <= seg["from"]:
+            return
+        stems = get()
+        if instrument in ("guitar", "piano") and _misfiled(x[:, :n_final], stems, instrument):
+            seg["off"] = True
+            return
+        a, b = seg["from"], n_final
+        d = root / f"stream_{tag}" / f"{a}_{b}"
+        d.mkdir(parents=True, exist_ok=True)
+        for k, v in stems.items():
+            A.write_wav(d / f"{k}.wav", v[:, a:b])
+        A.write_wav(d / "mix.wav", x[:, a:b])
+        seg["from"] = b
+        on_segment({
+            "start_s": round(a / A.TARGET_SR, 4), "end_s": round(b / A.TARGET_SR, 4),
+            "stem_wav": str(d / f"{stem_name}.wav"), "mix_wav": str(d / "mix.wav"),
+            "other_stems": {k: str(d / f"{k}.wav") for k in stems if k != stem_name},
+        })
+
     def partial(n_final, get):
+        try:
+            segment(n_final, get)
+        except Exception:  # noqa: BLE001 - streaming must never break the real run
+            import logging
+            logging.getLogger("musifind_separation").exception("segment report failed")
         # Skip when the rest of the song is only a few seconds away.
         if on_preview is None or n_final < nxt["at"] or n_total - n_final < 10 * A.TARGET_SR:
             return
