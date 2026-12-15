@@ -67,3 +67,21 @@ synth), so the numbers are an optimistic upper bound, not real-recording accurac
 * Drums: with `mix_wav`, ADTOF also runs on the full mix as a context check; kick/snare/tom hits found there but not
   in the drum stem produce a warning and `missing_drum_hits_in_mix` counts. They are never added as notes.
   (Waltz test: separation moves ~60% of a quiet snare into the guitar stem; 9 of 16 lost snares get reported.)
+
+## Speed (Dec 15)
+
+Measured on a 4-core CPU (no GPU) with a 188 s song, models already loaded. Every change
+keeps the output the same: notes, drum hits, tempo, meter and MusicXML were compared with the
+previous version and match (piano key correlation differs at the 7th decimal).
+
+| Part | Before | After | What changed |
+|---|---|---|---|
+| Guitar model | 60-70 s | 28-32 s | Riley guitar CRNN runs in ONNX Runtime (exported once from the checkpoint to `guitar-fl.onnx` and checked against PyTorch). `MUSIFIND_GUITAR_ENGINE=torch` switches back. |
+| Piano model | 74 s | 64-70 s | Transkun runs 4 segments per forward pass (`MUSIFIND_TRANSKUN_GROUP`), uses fused attention, no gradient checkpointing. |
+| Drums | 9.4 s | 4.3 s | ADTOF model built once, not on every call; the full-mix check runs beside the stem pass. |
+| Beat tracking, cross-stem check | 3-4 s | hidden | Run on side threads while the model runs (`MUSIFIND_TRANSCRIBE_WORKERS`, default 2, 0 = in sequence). |
+| First job after start | +15-25 s | 0 s | `musifind_transcribe.preload()` loads all three models when the server starts. |
+
+GPU: on NVIDIA, all three models use CUDA through PyTorch. On AMD or Intel GPUs on Windows,
+the guitar model uses the GPU through DirectML when `onnxruntime-directml` is installed
+(ONNX Runtime then lists `DmlExecutionProvider`). Piano and drums still run on the CPU there.

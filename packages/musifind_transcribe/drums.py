@@ -10,6 +10,8 @@ every label it produces is flagged `heuristic_label` and capped at 0.6 confidenc
 from __future__ import annotations
 
 import os
+from functools import lru_cache
+
 import numpy as np
 import librosa
 
@@ -35,6 +37,31 @@ def adtof_available():
         return False
 
 
+@lru_cache(maxsize=2)
+def _adtof_model(device="cpu"):
+    """The ADTOF Frame-RNN with its packaged weights, built once per device (the library's
+    transcribe_to_midi rebuilds and reloads it on every call). Activations are identical."""
+    import adtof_pytorch as ad
+    model = ad.create_frame_rnn_model(ad.calculate_n_bins())
+    model.eval()
+    w = ad.get_default_weights_path()
+    if w and os.path.exists(w):
+        model = ad.load_pytorch_weights(model, str(w), strict=False)
+    return model.to(device)
+
+
+def adtof_activations(audio_path, device=None):
+    """[1, frames, 5] ADTOF activations at 100 fps (same as transcribe_to_midi's)."""
+    import torch
+    import adtof_pytorch as ad
+    if device is None:
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = _adtof_model(device)
+    x = ad.load_audio_for_model(str(audio_path)).to(device)
+    with torch.inference_mode():
+        return model(x).cpu().numpy()
+
+
 ADTOF_CLASSES = {35: "kick", 38: "snare", 47: "tom", 42: "hihat", 49: "cymbal"}
 
 
@@ -42,10 +69,9 @@ def adtof_drums(stem_wav: str, mode: str = "standard", thresholds=None):
     """ADTOF Frame-RNN (Zehren et al. 2023) via the ADTOF-pytorch port. 5 classes:
     kick, snare, tom, hi-hat, cymbal (crash and ride are one class; open and closed
     hi-hat are one class). Confidence is the model's activation at the picked peak."""
-    import adtof_pytorch as ad
     from adtof_pytorch.post_processing import PeakPicker, FRAME_RNN_THRESHOLDS, LABELS_5
     fps = 100
-    pred = ad.transcribe_to_midi(stem_wav, os.devnull, return_activations=True, device="cuda", fps=fps)  # falls back to CPU itself
+    pred = adtof_activations(stem_wav)
     act = pred[0]                                     # [time, 5]
     thr = list(FRAME_RNN_THRESHOLDS) if not isinstance(FRAME_RNN_THRESHOLDS, float) else [FRAME_RNN_THRESHOLDS] * 5
     if mode == "sensitive":

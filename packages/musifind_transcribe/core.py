@@ -745,12 +745,7 @@ def preload(device: Optional[str] = None, warm_up: bool = True) -> dict:
     if engines.transkun_available():
         step("piano", lambda: engines._transkun_model(device))
     if drums_mod.adtof_available():
-        # TODO(drums worker): adtof_pytorch.transcribe_to_midi builds and loads the model on
-        # every call. When drums.py gets a cached loader, call it here; until then only the
-        # imports (torch, adtof_pytorch) are warmed. Any of these names is picked up.
-        loader = next((getattr(drums_mod, n) for n in ("_adtof_model", "adtof_model", "load_adtof")
-                       if callable(getattr(drums_mod, n, None))), None)
-        step("drums", loader if loader else (lambda: __import__("adtof_pytorch")))
+        step("drums", lambda: drums_mod._adtof_model(device))
     if warm_up:
         step("warm_up", lambda: _warm_up_dsp())
     return done
