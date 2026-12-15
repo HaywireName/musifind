@@ -8,11 +8,11 @@
 """
 from .errors import SeparationError
 from .audio import AudioError, AudioInfo, probe
-from .separate import INSTRUMENTS, QUALITY, IsolationResult, isolate, get_model
+from .separate import INSTRUMENTS, QUALITY, IsolationResult, isolate, prefetch, get_model
 from .presence import analyze_presence
 
 __all__ = ["SeparationError", "AudioError", "AudioInfo", "probe", "INSTRUMENTS", "QUALITY",
-           "IsolationResult", "isolate", "analyze_presence", "get_model", "preload", "compute_info"]
+           "IsolationResult", "isolate", "prefetch", "analyze_presence", "get_model", "preload", "compute_info"]
 __version__ = "0.1.0"
 
 

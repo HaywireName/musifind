@@ -59,6 +59,7 @@ What uses the GPU:
 |---|---|---|
 | `MUSIFIND_DEVICE` | `auto` | `cuda`, `mps` or `cpu` to force a device. `cuda` fails loudly if the GPU is unusable instead of silently using the CPU. |
 | `MUSIFIND_PRECISION` | `auto` | `auto` uses `autocast` on CUDA and `fp32` elsewhere. `autocast` runs the large matrix products in half precision and keeps the sensitive parts (STFT, normalization, softmax) in fp32. `fp16` converts the whole RoFormer to half precision, which is the fastest option and changes the numbers the most. `fp32` is the exact reference. |
+| `MUSIFIND_OVERLAP` | `auto` | Chunk overlap of BS-RoFormer. `auto` = 1 on the CPU (chunks side by side, 1.8x faster, 0.1 to 0.4 dB lower SDR on the test songs) and 2 on a GPU (the model's own setting). The `high` quality always uses 2. |
 | `MUSIFIND_TORCH_COMPILE` | `0` | `1` compiles the RoFormer blocks with `torch.compile`. Linux only, because Windows has no official Triton. It adds a warm-up of a minute or more when the worker starts. |
 
 Accuracy comes first. `autocast` is the default on CUDA because half-precision inference normally
@@ -67,8 +68,9 @@ this model yet**. The benchmark below checks it. If its "agreement vs fp32" is u
 against the true parts drops by more than 0.1 dB on any stem, set `MUSIFIND_PRECISION=fp32`. Only
 switch to `fp16` or turn on compile if the benchmark shows the same accuracy.
 
-Overlap and chunk size are left at the model's own settings on purpose. Lowering the overlap is the
-usual way to make RoFormer faster, but it costs separation quality at chunk edges.
+On a GPU the overlap stays at the model's own setting (2), because the GPU is fast enough and
+lowering it costs 0.1 to 0.4 dB at chunk edges. On a CPU it is 1 by default; see the separation
+README "Speed" section for the measurements.
 
 Each isolation result records what it ran on (`compute`, for example `{"device": "cuda",
 "precision": "autocast"}`) and the model time (`separation_s`). `/api/health` shows `compute` too.

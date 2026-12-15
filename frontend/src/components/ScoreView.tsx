@@ -11,6 +11,10 @@ interface Props {
 
 type View = "score" | "tab";
 
+function fmtTime(s: number) {
+  return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+}
+
 export default function ScoreView({ result, jobId, session, onRendered }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<alphaTab.AlphaTabApi | null>(null);
@@ -95,6 +99,12 @@ export default function ScoreView({ result, jobId, session, onRendered }: Props)
 
   return (
     <section aria-labelledby="score-heading" className="w-full">
+      {result.preview && (
+        <p role="status" className="mb-4 rounded-2xl border border-brand-200 bg-brand-50/90 px-4 py-3 text-sm text-brand-900">
+          Early look: the first {fmtTime(result.preview.until_s)} of the song. The rest is still being separated, and
+          the full score replaces this one when it is ready. Notes near the end of this excerpt may change.
+        </p>
+      )}
       {result.is_simulated && (
         <p role="alert" className="mb-4 rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 text-sm font-semibold text-amber-900">
           Demonstration output: these notes are simulated and are not an analysis of your recording.

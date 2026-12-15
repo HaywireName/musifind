@@ -36,6 +36,11 @@ class Settings:
             str(Path(p).resolve()) for p in os.environ.get("MUSIFIND_PIPELINE_PATH", "").split(os.pathsep) if p
         )
     )
+    # Start separating right after upload, while the user picks an instrument (one
+    # BS-RoFormer run serves guitar, piano and drums). Cancelled when other work needs the CPU.
+    prefetch: bool = field(default_factory=lambda: os.environ.get("MUSIFIND_PREFETCH", "1").strip().lower() not in ("0", "false", "no"))
+    # Show the start of the score while the rest of the song is still being separated.
+    early_preview: bool = field(default_factory=lambda: os.environ.get("MUSIFIND_EARLY_PREVIEW", "1").strip().lower() not in ("0", "false", "no"))
     # Directory with the built frontend to serve (optional).
     frontend_dist: str = field(default_factory=lambda: os.environ.get("MUSIFIND_FRONTEND_DIST", ""))
 

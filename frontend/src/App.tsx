@@ -26,6 +26,8 @@ export default function App() {
   const [instrument, setInstrument] = useState<Instrument | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  // Early score for the part of the song separated so far (replaced by the full result).
+  const [preview, setPreview] = useState<Result | null>(null);
   const [scoreDrawing, setScoreDrawing] = useState(false);
   const [jobError, setJobError] = useState<string | null>(null);
   const uploadAbort = useRef<AbortController | null>(null);
@@ -60,7 +62,7 @@ export default function App() {
   const reset = () => {
     uploadAbort.current?.abort();
     jobAbort.current?.abort();
-    setUpload(null); setSession(null); setInstrument(null); setJob(null); setResult(null); setJobError(null);
+    setUpload(null); setSession(null); setInstrument(null); setJob(null); setResult(null); setPreview(null); setJobError(null);
   };
 
   const onFile = async (f: File) => {
@@ -94,15 +96,23 @@ export default function App() {
     jobAbort.current = ctrl;
     setInstrument(inst);
     setResult(null);
+    setPreview(null);
     setJobError(null);
     try {
       let j = await session.startJob(inst, opts);
       setJob(j);
+      let previewAt = 0;
+      const loadPreview = (job: Job) => {
+        const until = job.preview_until_s ?? 0;
+        if (until <= previewAt || job.state !== "separating") return;
+        previewAt = until;
+        session.preview(job.id).then((p) => { if (p && !ctrl.signal.aborted) setPreview(p); }).catch(() => {});
+      };
       if (j.state !== "completed" && j.state !== "failed") {
         await session.follow<Msg>(
           `/jobs/${j.id}/events`,
           async () => ({ type: "job", job: await session.job(j.id) }),
-          (m) => { if (m.type === "job") { j = m.job; setJob(m.job); } },
+          (m) => { if (m.type === "job") { j = m.job; setJob(m.job); loadPreview(m.job); } },
           (m) => m.type === "job" && (m.job.state === "completed" || m.job.state === "failed"),
           ctrl.signal,
         );
@@ -113,6 +123,7 @@ export default function App() {
         const r = await session.result(j.id);
         if (ctrl.signal.aborted) return;
         setResult(r);
+        setPreview(null);
         requestAnimationFrame(() => resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
       }
     } catch (e) {
@@ -190,11 +201,29 @@ export default function App() {
           </div>
         )}
 
+        {preview && !result && job && session && job.state !== "failed" && (
+          <div className="w-full">
+            <Suspense fallback={<p className="text-center text-sm text-slate-500">Loading the score viewer…</p>}>
+              <ScoreView result={preview} jobId={job.id} session={session} onRendered={() => {}} />
+            </Suspense>
+          </div>
+        )}
+
         {result && job && session && (
           <div ref={resultRef} className="w-full scroll-mt-6">
             <Suspense fallback={<p className="text-center text-sm text-slate-500">Loading the score viewer…</p>}>
               <ScoreView result={result} jobId={job.id} session={session} onRendered={() => setScoreDrawing(false)} />
             </Suspense>
+            {result.quality === "standard" && instrument && !busyJob && (
+              <p className="mt-3 text-center text-xs text-slate-600">
+                Need the last bit of accuracy?{" "}
+                <button type="button" className="font-medium text-brand-700 underline underline-offset-2 hover:text-brand-900"
+                  onClick={() => runJob(instrument, { mode: result.mode as Job["mode"], quality: "high" })}>
+                  Re-run at highest quality
+                </button>{" "}
+                (overlapping analysis windows, about twice as slow on a CPU).
+              </p>
+            )}
           </div>
         )}
       </main>

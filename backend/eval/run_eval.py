@@ -13,6 +13,7 @@ the job worker does) and reports:
   timing       wall-clock seconds per stage
 
 Usage: python eval/run_eval.py TESTSET_DIR OUT_JSON [song ...]
+Set MUSIFIND_EVAL_QUALITY=high|fast to evaluate another separation quality (default standard).
 """
 from __future__ import annotations
 
@@ -30,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import pipeline  # noqa: E402
 
 TOL = 0.05
+QUALITY = __import__("os").environ.get("MUSIFIND_EVAL_QUALITY", "standard")
 
 
 def load_mono(p):
@@ -130,7 +132,7 @@ def drum_metrics(est, ref):
 
 
 def run(testset: Path, out_json: Path, songs: list[str]):
-    report = {"tolerance_s": TOL, "songs": {}}
+    report = {"tolerance_s": TOL, "quality": QUALITY, "songs": {}}
     for song in sorted(testset.iterdir()):
         if not (song / "truth.json").exists() or (songs and song.name not in songs):
             continue
@@ -152,7 +154,7 @@ def run(testset: Path, out_json: Path, songs: list[str]):
             prog = lambda f, m="": None
             try:
                 t = time.time()
-                iso = pipeline.isolate(mix, inst, cache / "sep", "standard", prog)
+                iso = pipeline.isolate(mix, inst, cache / "sep", QUALITY, prog)
                 r["separation_s"] = round(time.time() - t, 2)
                 r["isolation"] = pipeline.isolation_summary(iso)
                 stem = pipeline.stem_path(iso)
