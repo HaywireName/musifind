@@ -14,7 +14,7 @@ Stages (each replaceable on its own):
 """
 from __future__ import annotations
 
-from . import rhythm, keys, musicxml
+from . import rhythm, keys, musicxml, hands
 from .musicxml import Head, LOW_CONF_COLOR
 
 LOW_CONF = 0.4
@@ -45,10 +45,9 @@ def key_and_spelling(notes, bpb):
 
 def split_staves(notes, bpb):
     """Stage 4. Sets n.staff = 1 (treble, right hand) or 2 (bass, left hand)."""
-    for n in notes:
-        n.staff = 1 if n.pitch >= 60 else 2
-    return "Notes from middle C up go on the treble staff, below on the bass staff " \
-           "(a simple split, not real hand tracking)."
+    hands.split_staves(notes)
+    return "Each chord is divided between the hands so both stay within reach and close to " \
+           "what they just played (a hand-tracking estimate, not fingering)."
 
 
 def _head(n):

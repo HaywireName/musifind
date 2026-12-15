@@ -21,6 +21,7 @@ What is measured, on the notes the score shows (parsed back from the written Mus
   spell        matched notes with the score's letter name + accidental
   staff        matched notes on the score's staff (treble / bass)
   key          excerpts whose key signature equals the score's
+  truncated    (diagnostic) chords shortened by voice allocation, per score note
   symbols      (notes + tied pieces + visible rests written) / (same in the score); 1.0 = as
                busy as the score, higher = more clutter
 """
@@ -163,6 +164,8 @@ def eval_piece(piece, seed, clean):
         "staff": sum(out[j][5] == truth[i][5] for i, j in pairs),
         "key": int(fifths == piece["fifths"]),
         "sym_out": n_written + rests, "sym_truth": truth_symbols(piece),
+        # diagnostic: chords shortened because a staff ran out of voices
+        "truncated": res["notation_report"].get("truncated_for_voicing", 0),
     }
     return r
 
@@ -183,6 +186,7 @@ def summarize(rows):
         "dur_close": round(tot["dur_close"] / m, 4), "spell": round(tot["spell"] / m, 4),
         "staff": round(tot["staff"] / m, 4), "key": round(tot["key"] / max(len(rows), 1), 4),
         "symbols": round(tot["sym_out"] / max(tot["sym_truth"], 1), 4),
+        "truncated": round(tot["truncated"] / max(tot["n_truth"], 1), 4),
     }
 
 
