@@ -443,7 +443,11 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     if beat_src == stem:
         guesses.append("Tempo and bar lines came from the isolated track alone (no full mix given), "
                        "which is less reliable.")
-    guesses.append("Rhythms are snapped to a 16th-note grid; triplets and swing are not notated yet.")
+    if instrument == "piano":
+        guesses.append("Rhythms are written on a 16th/32nd grid with triplets where the playing "
+                       "suggests them; swing feel is not notated.")
+    else:
+        guesses.append("Rhythms are snapped to a 16th-note grid; triplets and swing are not notated yet.")
     # convert phase (index into tracked beats) into an index on the extended grid
     first_idx = int(np.argmin(np.abs(grid - beats[0])))
     phase_ext = (phase + first_idx) % bpb
