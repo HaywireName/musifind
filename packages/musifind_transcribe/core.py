@@ -374,6 +374,8 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     else:
         if instrument == "piano" and engines.transkun_available():
             notes, pedal, meta = engines.transkun_notes(stem)
+        elif instrument == "guitar" and engines.hr_guitar_available():
+            notes, meta = engines.hr_guitar_notes(stem, mode)
         else:
             notes, meta = engines.basic_pitch_notes(stem, instrument, mode)
         lo, hi = GUITAR_RANGE if instrument == "guitar" else PIANO_RANGE
