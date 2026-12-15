@@ -39,6 +39,8 @@ export interface Job {
   cached: boolean;
   /** Set while separating: an early score for the song up to this many seconds is available. */
   preview_until_s?: number | null;
+  /** The preview is a quick guitar draft (faster separation model), not part of the accurate run. */
+  preview_draft?: boolean | null;
 }
 
 export interface Note {
@@ -86,8 +88,9 @@ export interface Result {
   musicxml_tab: string | null;
   stem_preview: boolean;
   timings: Record<string, number>;
-  /** Present on early results: the score covers only the first until_s seconds. */
-  preview?: { until_s: number };
+  /** Present on early results: the score covers only the first until_s seconds.
+   *  draft: made from the quick guitar draft (faster, less accurate separation); full: covers the whole song. */
+  preview?: { until_s: number; draft?: boolean; full?: boolean };
 }
 
 export class ApiError extends Error {

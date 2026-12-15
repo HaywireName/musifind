@@ -33,3 +33,22 @@ def isolate(path, instrument, cache_dir, progress=None, quality="standard", on_p
     for f in (0.0, 0.5, 1.0):
         progress and progress(f, "stub")
     return {"instrument": instrument, "stem_wav": stem, "model": "stub", "confidence": 0.5, "reliable": True, "warnings": []}
+
+
+def draft_isolate(path, instrument, cache_dir, progress=None, on_preview=None):
+    """Stub quick draft: only active with STUB_DRAFT set, otherwise fails (the app must carry on)."""
+    if not os.environ.get("STUB_DRAFT"):
+        raise SeparationError("stub draft disabled")
+    os.makedirs(cache_dir, exist_ok=True)
+    stem = os.path.join(cache_dir, f"draft_{instrument}.wav")
+    shutil.copy(path, stem)
+    base = {"instrument": instrument, "stem_wav": stem, "model": "stub draft", "confidence": 0.5,
+            "reliable": True, "warnings": []}
+    if on_preview:
+        on_preview({**base, "preview_until_s": 1.0, "preview_mix_wav": path})
+    progress and progress(0.5, "stub draft")
+    return {**base, "duration_s": 4.0}
+
+
+def is_cached(path, instrument, cache_dir, quality="standard"):
+    return False

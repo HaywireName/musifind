@@ -291,21 +291,7 @@ class JobManager:
                     continue
                 if state["closed"]:
                     return
-                store.save_result(upload_id, preview_key(job["result_key"]), {
-                    "instrument": inst, "mode": mode, "quality": job["quality"],
-                    "is_simulated": bool(res.get("is_simulated", False)),
-                    "isolation": pipeline.isolation_summary(iso),
-                    "transcription": {k: v for k, v in res.items() if k not in ("musicxml", "musicxml_tab")},
-                    "musicxml": res.get("musicxml"),
-                    "musicxml_tab": res.get("musicxml_tab") if inst == "guitar" else None,
-                    "stem_preview": False,
-                    "preview": {"until_s": until_s},
-                    "timings": {"preview_transcription_s": round(time.time() - t0, 2)},
-                    "created_at": time.time(),
-                })
-                with self._job_lock:
-                    if job["state"] == "separating":
-                        self._set_job(job, preview_until_s=until_s)
+                self._save_preview(job, upload_id, iso, res, {"until_s": until_s}, t0)
 
         def on_preview(iso: Any) -> None:
             with lock:
@@ -323,6 +309,69 @@ class JobManager:
                 state["pending"] = None
 
         return on_preview, close
+
+    def _save_preview(self, job: dict, upload_id: str, iso: Any, res: dict, preview: dict, t0: float) -> None:
+        inst = job["instrument"]
+        store.save_result(upload_id, preview_key(job["result_key"]), {
+            "instrument": inst, "mode": job["mode"], "quality": job["quality"],
+            "is_simulated": bool(res.get("is_simulated", False)),
+            "isolation": pipeline.isolation_summary(iso),
+            "transcription": {k: v for k, v in res.items() if k not in ("musicxml", "musicxml_tab")},
+            "musicxml": res.get("musicxml"),
+            "musicxml_tab": res.get("musicxml_tab") if inst == "guitar" else None,
+            "stem_preview": False,
+            "preview": preview,
+            "timings": {"preview_transcription_s": round(time.time() - t0, 2)},
+            "created_at": time.time(),
+        })
+        with self._job_lock:
+            if job["state"] == "separating":
+                self._set_job(job, preview_until_s=preview["until_s"], preview_draft=bool(preview.get("draft")))
+
+    def _guitar_draft(self, job: dict, upload_id: str, progress) -> bool:
+        """Quick guitar draft (fast separation model + the same transcriber), shown as a
+        preview while the accurate separation runs. The first 30 s come first.
+        Returns True when a full-song draft score was stored."""
+        d = store.upload_dir(upload_id)
+        mix, mode, inst = d / "audio.wav", job["mode"], job["instrument"]
+
+        def score(iso: Any, mix_wav, preview: dict) -> None:
+            t0 = time.time()
+            try:
+                with self._transcribe_lock:
+                    res = pipeline.transcribe(inst, iso, mix_wav, mode, lambda f, m="": None)
+                pipeline.validate_musicxml(res.get("musicxml"), what="score")
+                pipeline.validate_musicxml(res.get("musicxml_tab"), what="guitar tablature")
+            except pipeline.PipelineError as e:
+                log.info("guitar draft skipped for %s: %s", job["id"], e.user_message)
+                return
+            self._save_preview(job, upload_id, iso, res, preview, t0)
+
+        def on_first(iso: Any) -> None:
+            info = pipeline.preview_info(iso)
+            if info:
+                progress(None, "Writing the quick draft of the first 30 seconds")
+                score(iso, info[1], {"until_s": info[0], "draft": True})
+
+        t = time.time()
+        try:
+            with pipeline.hold_main_model():  # a running prefetch waits; the draft gets the CPU
+                iso = pipeline.draft_isolate(mix, inst, d / "separation",
+                                             lambda f, m="": progress(None, m or "Quick draft"),
+                                             on_preview=on_first)
+                if pipeline.isolation_summary(iso).get("status") == "not_detected":
+                    return False  # let the accurate model decide whether there is a guitar
+                progress(None, "Writing the quick draft score")
+                score(iso, mix, {"until_s": float(_as_float(pipeline._as_dict(iso).get("duration_s")) or 0), "draft": True, "full": True})
+        except pipeline.PipelineError as e:
+            log.info("guitar draft failed for %s: %s", job["id"], e.user_message)
+            return False
+        except Exception:  # noqa: BLE001 - the draft is an optimisation only
+            log.warning("guitar draft failed for %s\n%s", job["id"], traceback.format_exc())
+            return False
+        log.info("guitar draft for %s in %.1fs", job["id"], time.time() - t)
+        return bool(job.get("preview_draft")) and (job.get("preview_until_s") or 0) >= (
+            _as_float(pipeline._as_dict(iso).get("duration_s")) or 0) - 0.5
 
     def _transcribe(self, upload_id: str, job_id: str) -> None:
         job = store.get_job(upload_id, job_id)
@@ -349,11 +398,18 @@ class JobManager:
         # A prefetch of this upload at the default quality is the very run this job needs:
         # keep it and join it. Anything else would only compete for the processor.
         self.cancel_prefetch(keep=upload_id if quality == "standard" else None)
-        on_preview, close_preview = (self._preview_handler(job, upload_id, mode)
-                                     if settings.early_preview else (None, lambda: None))
         try:
             t = time.time()
             self._set_job(job, state="separating", stage_progress=None, detail=None)
+            drafted = False
+            if (settings.guitar_draft and inst == "guitar" and quality == "standard"
+                    and pipeline.draft_available(inst)
+                    and not pipeline.isolation_cached(mix, inst, d / "separation", quality)):
+                drafted = self._guitar_draft(job, upload_id, progress_for("separating"))
+                timings["draft_s"] = round(time.time() - t, 2)
+            # Partial previews of the accurate run would be shorter than a full-song draft.
+            on_preview, close_preview = (self._preview_handler(job, upload_id, mode)
+                                         if settings.early_preview and not drafted else (None, lambda: None))
             try:
                 iso = pipeline.isolate(mix, inst, d / "separation", quality, progress_for("separating"),
                                        on_preview=on_preview)
@@ -437,7 +493,15 @@ def public_job(job: dict) -> dict:
     return {k: job.get(k) for k in (
         "id", "upload_id", "instrument", "mode", "quality", "state", "stage_text",
         "stage_progress", "detail", "error", "cached", "created_at", "updated_at", "preview_until_s",
+        "preview_draft",
     )}
+
+
+def _as_float(v: Any) -> float | None:
+    try:
+        return None if v is None else float(v)
+    except (TypeError, ValueError):
+        return None
 
 
 manager = JobManager()

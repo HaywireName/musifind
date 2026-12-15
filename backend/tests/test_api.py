@@ -181,3 +181,32 @@ def test_high_quality_accepted(client, tmp_path):
     j = client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "drums", "quality": "high"}, headers=h)
     assert j.status_code == 202, j.text
     assert client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "drums", "quality": "ultra"}, headers=h).status_code == 422
+
+
+def test_guitar_quick_draft(client, tmp_path, monkeypatch):
+    """Guitar: a quick draft (first part, then the whole song) is shown before the accurate score."""
+    monkeypatch.setenv("STUB_DRAFT", "1")
+    monkeypatch.setenv("STUB_PREVIEW", "1")  # the accurate run's own partial previews must be skipped
+    r = upload(client, make_audio(tmp_path, seconds=4.0))
+    uid, h = r.json()["upload"]["id"], {"X-MusiFind-Token": r.json()["token"]}
+    wait_for(lambda: client.get(f"/api/uploads/{uid}", headers=h).json()["upload"]["status"] == "ready")
+    j = client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "guitar"}, headers=h).json()["job"]
+    done = wait_for(lambda: (lambda jj: jj if jj["state"] in ("completed", "failed") else None)(
+        client.get(f"/api/uploads/{uid}/jobs/{j['id']}", headers=h).json()["job"]))
+    assert done["state"] == "completed", done
+    assert done["preview_until_s"] == 4.0 and done["preview_draft"] is True
+    p = client.get(f"/api/uploads/{uid}/jobs/{j['id']}/preview", headers=h).json()["result"]
+    assert p["preview"] == {"until_s": 4.0, "draft": True, "full": True}
+    assert p["isolation"]["model"] == "stub draft"
+    final = client.get(f"/api/uploads/{uid}/jobs/{j['id']}/result", headers=h).json()["result"]
+    assert final["isolation"]["model"] == "stub" and "preview" not in final
+
+
+def test_piano_gets_no_draft(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUB_DRAFT", "1")
+    r = upload(client, make_audio(tmp_path, seconds=4.0))
+    uid, h = r.json()["upload"]["id"], {"X-MusiFind-Token": r.json()["token"]}
+    j = client.post(f"/api/uploads/{uid}/jobs", json={"instrument": "piano"}, headers=h).json()["job"]
+    done = wait_for(lambda: (lambda jj: jj if jj["state"] in ("completed", "failed") else None)(
+        client.get(f"/api/uploads/{uid}/jobs/{j['id']}", headers=h).json()["job"]))
+    assert done["state"] == "completed" and not done.get("preview_draft")

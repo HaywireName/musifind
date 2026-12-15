@@ -99,7 +99,14 @@ export default function ScoreView({ result, jobId, session, onRendered }: Props)
 
   return (
     <section aria-labelledby="score-heading" className="w-full">
-      {result.preview && (
+      {result.preview && result.preview.draft && (
+        <p role="status" className="mb-4 rounded-2xl border border-brand-200 bg-brand-50/90 px-4 py-3 text-sm text-brand-900">
+          Quick draft{result.preview.full ? "" : ` of the first ${fmtTime(result.preview.until_s)}`}: made with a faster
+          separation model, so expect a few more wrong or missing notes. The more accurate score is still being made and
+          replaces this one automatically when it is ready.
+        </p>
+      )}
+      {result.preview && !result.preview.draft && (
         <p role="status" className="mb-4 rounded-2xl border border-brand-200 bg-brand-50/90 px-4 py-3 text-sm text-brand-900">
           Early look: the first {fmtTime(result.preview.until_s)} of the song. The rest is still being separated, and
           the full score replaces this one when it is ready. Notes near the end of this excerpt may change.
