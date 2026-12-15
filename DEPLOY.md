@@ -61,7 +61,8 @@ What uses the GPU:
 * Separation, which is about 90% of the processing time. BS-RoFormer SW and Demucs pick CUDA, then
   Apple MPS, then CPU (`musifind_separation/device.py`). The models load when the worker starts.
 * Piano transcription (Transkun) and drum transcription (ADTOF) use CUDA when it is available.
-* Basic Pitch (guitar) runs on ONNX Runtime on the CPU. That is fast enough (under 3 s per song tested).
+* The guitar transcription model uses CUDA when available. On a 4-core CPU it takes about 7 to 11 s per
+  25 s of audio. Basic Pitch, the fallback, runs on ONNX Runtime on the CPU.
 
 ### Speed settings (environment variables)
 
