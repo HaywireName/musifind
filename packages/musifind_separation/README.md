@@ -112,10 +112,6 @@ layers (only 10 to 15% faster on this CPU, piano -0.6 dB).
   10-35% slower per chunk and 2 chunks in parallel threads 40% slower, so the CPU default stays one at a
   time. `MUSIFIND_SEP_WORKERS=N` runs N chunks in parallel threads for many-core PCs; try
   `benchmark SONG --workers 1,2,4` first.
-* Guitar transcription (musifind_transcribe/parallel.py): the guitar model's 10 s segments run in
-  parallel worker threads (`MUSIFIND_TRANSCRIBE_WORKERS`, auto = one per core on CPU, 1 on GPU).
-  92 s song on 4 vCPUs: 31 s -> 24 s, identical notes. It no longer redirects process-wide stdout,
-  so several guitar ranges can be transcribed at once.
 
 ## Measurements
 
