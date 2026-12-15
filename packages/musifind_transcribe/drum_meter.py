@@ -17,6 +17,10 @@ whole bar), each detected hit is scored by how likely its drum is at that bar po
 (log-normal fitted to the same train split). The best candidate sets the grid. The
 tracker's beat-to-beat timing (tempo drift) is kept: the new grid is a resampling of it.
 
+Measured (packages/eval_drums, 67 GMD test clips, human drummers): hits written on the right
+16th of the right bar 0.50 -> 0.77; tempo right 52% -> 88%; bar 1 right 31% -> 81%. Parameters
+were tuned on drummers 1/3/5 only; held-out drummers 7/8/9 went 0.50 -> 0.79.
+
 Only 4/4 is modelled (the train data is 98% 4/4). For other meters nothing changes.
 """
 from __future__ import annotations
@@ -56,9 +60,15 @@ _CLASS = {"hihat_closed": "hihat", "hihat_open": "hihat", "crash": "cymbal", "ri
           "tom_high": "tom", "tom_mid": "tom", "tom_floor": "tom"}
 
 FACTORS = (1.0, 2.0, 0.5, 0.75, 4 / 3, 2 / 3, 1.5)
-SIGMA_16 = 0.25              # timing spread, in 16ths
+SIGMA_16 = 0.2               # timing spread, in 16ths
 STEP = 0.02                  # bar-1 offset search step, in beats
-PRIOR_WEIGHT = 1.0           # tempo prior, in units of "per hit" log-likelihood x sqrt(N)
+PRIOR_WEIGHT = 6.0           # tempo prior, in units of "per hit" log-likelihood x sqrt(N)
+STEADY_BONUS = -0.5          # preference for a steady-tempo grid, x sqrt(N)
+STRETCHES = tuple(np.round(np.arange(0.95, 1.0501, 0.005), 4))   # steady grid: fine tempo search
+SWING = (0.5, 0.62, 0.667)   # swung 8ths are scored as written straight (see drum_grid)
+SWING_TOP = 4                # swing is tried on this many best straight candidates
+MAX_HITS = 300               # hits used for the fit (speed)
+SWING_PENALTY = 6.0          # x sqrt(N): a straight groove is the default
 JAC = 0.0                    # weight of the per-second density correction
 
 
@@ -78,25 +88,46 @@ def _loglik_matrix(x16, P):
     return np.log(tot / (SIGMA_16 * np.sqrt(2 * np.pi)) + 1e-4)
 
 
-def score_candidates(u_old, components, confidences, tempo_old):
+def _score_pair(u_old, mid, f, st, P, w, n_eff, tempo_old, swings):
+    u = f * (mid + st * (u_old - mid))
+    offs = np.arange(0, 4, STEP)
+    xb = u[None, :] - offs[:, None]                        # beats from candidate bar 1
+    ll = None
+    for r in swings:
+        if r == 0.5:
+            xs = xb
+        else:
+            fr = xb - np.floor(xb)
+            xs = np.floor(xb) + np.interp(fr, [0, r / 2, r, (1 + r) / 2, 1], [0, 0.25, 0.5, 0.75, 1])
+        l_r = _loglik_matrix(xs * 4, P) @ w - (SWING_PENALTY * np.sqrt(n_eff) if r != 0.5 else 0)
+        ll = l_r if ll is None else np.maximum(ll, l_r)
+    ll = ll + JAC * n_eff * np.log(f)        # per-second density correction (measured: off is best)
+    bpm = tempo_old * f * st
+    prior = -0.5 * ((np.log(bpm) - BPM_LOG_MEAN) / BPM_LOG_STD) ** 2
+    tot = ll + PRIOR_WEIGHT * np.sqrt(n_eff) * prior
+    return [(float(tot[i]), f, float(offs[i]), float(ll[i] / n_eff), st, mid)
+            for i in np.argsort(tot)[::-1][:3]]
+
+
+def score_candidates(u_old, components, confidences, tempo_old, stretches=(1.0,)):
     """u_old: fractional beat index of each hit on the tracker grid.
-    Returns a list of (score, factor, offset_beats, per-hit loglik) sorted best first."""
+    Returns a list of (score, factor, offset_beats, per-hit loglik, stretch, mid), best first.
+    Straight grooves are scored for every (beat level, tempo stretch); swing is then also
+    tried for the SWING_TOP best of those (swing must clearly win, see SWING_PENALTY)."""
     w = np.maximum(0.2, np.asarray(confidences, dtype=float))
     n_eff = float(w.sum())
-    out = []
+    u_old = np.asarray(u_old, dtype=float)
+    mid = float(np.median(u_old))
+    per_pair = {}
     for f in FACTORS:
-        P = _profiles(components, tempo_old * f)
-        u = f * np.asarray(u_old)
-        offs = np.arange(0, 4, STEP)
-        x16 = (u[None, :] - offs[:, None]) * 4
-        ll = _loglik_matrix(x16, P) @ w                    # (S,)
-        # density per second, so beat levels are comparable: d(x16)/dt scales with f
-        ll = ll + JAC * n_eff * np.log(f)
-        bpm = tempo_old * f
-        prior = -0.5 * ((np.log(bpm) - BPM_LOG_MEAN) / BPM_LOG_STD) ** 2
-        tot = ll + PRIOR_WEIGHT * np.sqrt(n_eff) * prior
-        for i in np.argsort(tot)[::-1][:3]:
-            out.append((float(tot[i]), f, float(offs[i]), float(ll[i] / n_eff)))
+        for st in stretches:
+            P = _profiles(components, tempo_old * f * st)
+            per_pair[(f, st)] = (P, _score_pair(u_old, mid, f, st, P, w, n_eff, tempo_old, (0.5,)))
+    top = sorted(per_pair, key=lambda k: -per_pair[k][1][0][0])[:SWING_TOP]
+    for k in top:
+        P = per_pair[k][0]
+        per_pair[k] = (P, _score_pair(u_old, mid, k[0], k[1], P, w, n_eff, tempo_old, SWING))
+    out = [c for _, cs in per_pair.values() for c in cs]
     out.sort(key=lambda t: -t[0])
     return out, n_eff
 
@@ -106,26 +137,52 @@ def choose(events, grid, tempo, bpb):
     (None, None, info) if not applicable."""
     if bpb != 4 or len(events) < 12:
         return None, None, {"applied": False, "reason": "only 4/4 with 12+ hits is modelled"}
-    u = np.array([rhythm.time_to_beat(e.onset, grid) for e in events])
-    cands, n_eff = score_candidates(u, [e.component for e in events], [e.confidence for e in events], tempo)
+    if len(events) > MAX_HITS:      # long songs: an evenly spread subset is plenty for the fit
+        events = [events[i] for i in np.linspace(0, len(events) - 1, MAX_HITS).astype(int)]
+    comps, confs = [e.component for e in events], [e.confidence for e in events]
+    ons = np.array([e.onset for e in events])
+    options = []
+    for kind, g in (("tracked", grid), ("steady", steady_grid(grid))):
+        tempo_g = 60.0 / float(np.median(np.diff(g))) if kind == "steady" else tempo
+        c, n_eff = score_candidates(rhythm.time_to_beat(ons, g), comps, confs, tempo_g,
+                                    STRETCHES if kind == "steady" else (1.0,))
+        options.append((c[0][0] + (STEADY_BONUS * np.sqrt(n_eff) if kind == "steady" else 0), kind, g, c, tempo_g))
+    _, kind, grid, cands, tempo = max(options, key=lambda o: o[0])
     best = cands[0]
-    _, f, off, _ = best
+    _, f, off, _, st, mid = best
     # runner-up that would write the part differently (other tempo, or bar 1 elsewhere)
     alt = next((c for c in cands[1:] if c[1] != f or min(abs(c[2] - off) % 4, 4 - abs(c[2] - off) % 4) > 0.3),
                None)
     margin = (best[0] - alt[0]) / n_eff if alt else 1.0
-    # new beat k sits at old beat index (k + off) / f
-    n_old = len(grid)
-    k_lo = int(np.ceil(-off))
-    k_lo += (-k_lo) % 4                                   # grid starts on a downbeat
-    k_hi = int(np.floor(f * (n_old - 1) - off))
-    k = np.arange(k_lo, k_hi + 1)
-    new_grid = np.interp((k + off) / f, np.arange(n_old), grid)
+    new_grid = resample_grid(grid, f, st, mid, off)
     info = {"applied": True, "tempo_factor": round(f, 4), "bar1_offset_beats": round(off, 3),
             "margin_per_hit": round(float(margin), 4),
             "candidates": [{"factor": round(c[1], 4), "offset": round(c[2], 2), "score": round(c[0], 1)}
                            for c in cands[:5]]}
-    return new_grid, tempo * f, info
+    info["tempo_stretch"] = round(st, 4)
+    info["grid"] = kind
+    return new_grid, tempo * f * st, info
+
+
+def steady_grid(grid):
+    """The tracker's beats with tempo drift removed (straight-line fit)."""
+    i = np.arange(len(grid))
+    a, b = np.polyfit(i, grid, 1)
+    return a * i + b
+
+
+def old_index(k, f, st, mid, off):
+    """Tracker-grid index of candidate beat k (k = 0 is a downbeat)."""
+    return mid + ((np.asarray(k, dtype=float) + off) / f - mid) / st
+
+
+def resample_grid(grid, f, st, mid, off):
+    n_old = len(grid)
+    k_lo = int(np.ceil(f * (mid - st * mid) - off))
+    k_lo += (-k_lo) % 4                                   # grid starts on a downbeat
+    k_hi = int(np.floor(f * (mid + st * (n_old - 1 - mid)) - off))
+    k = np.arange(k_lo, k_hi + 1)
+    return np.interp(old_index(k, f, st, mid, off), np.arange(n_old), grid)
 
 
 def drum_downbeat(drum_events, beats):
@@ -145,5 +202,6 @@ def drum_downbeat(drum_events, beats):
     offs = np.arange(4.0)
     ll = _loglik_matrix((u[None, :] - offs[:, None]) * 4, P) @ w
     order = np.argsort(ll)[::-1]
-    conf = 1 - np.exp(-(ll[order[0]] - ll[order[1]]) / max(1.0, np.sqrt(w.sum())))
+    # margin per hit of 0.02 separated right from wrong bar 1 on GMD (87% vs 33% correct)
+    conf = 1 - np.exp(-(ll[order[0]] - ll[order[1]]) / w.sum() / 0.02)
     return int(order[0]), float(np.clip(conf, 0, 1))

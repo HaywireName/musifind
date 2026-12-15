@@ -67,14 +67,14 @@ def _unswing(frac, r):
     return np.interp(frac, [0, r / 2, r, (1 + r) / 2, 1], [0, 0.25, 0.5, 0.75, 1])
 
 
-def fit_phase_and_swing(beat_pos, components, confidences):
+def fit_phase_and_swing(beat_pos, components, confidences, max_shift=0.5):
     """beat_pos: fractional beat index of each hit on the tracked grid.
     Returns (shift_beats, swing_ratio, info)."""
     P = np.array([BEAT_PROFILE.get(_cls(c), (0.25, 0.25, 0.25, 0.25)) for c in components])
     w = np.maximum(0.2, np.asarray(confidences, dtype=float))
     scores = {}
     for r in SWING_RATIOS:
-        for d in SHIFTS:
+        for d in SHIFTS[np.abs(SHIFTS) <= max_shift + 1e-9]:
             scores[(r, float(d))] = float(np.sum(w * _loglik(np.mod(beat_pos - d, 1.0), P, r)))
     (r, d), best = max(scores.items(), key=lambda kv: kv[1])
     straight = max(v for (rr, _), v in scores.items() if rr == 0.5)
@@ -85,14 +85,15 @@ def fit_phase_and_swing(beat_pos, components, confidences):
     return d, r, info
 
 
-def refine(events, grid, bar0, bpb, guesses=None):
+def refine(events, grid, bar0, bpb, guesses=None, max_shift=0.5):
     """Re-quantize drum hits (sets e.start_q) on a grid re-phased to the drums, with
     swing written straight. Returns an info dict (also used for result["drum_grid"]).
     Never adds or removes events."""
     if len(events) < 8:
         return {"applied": False, "reason": "too few hits"}
     u = np.array([rhythm.time_to_beat(e.onset, grid) for e in events])
-    d, r, info = fit_phase_and_swing(u, [e.component for e in events], [e.confidence for e in events])
+    d, r, info = fit_phase_and_swing(u, [e.component for e in events], [e.confidence for e in events],
+                                     max_shift)
     v = u - d
     whole = np.floor(v)
     v = whole + _unswing(v - whole, r)

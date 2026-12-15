@@ -130,14 +130,15 @@ def score_clip(clip, result):
     om, oe, orf = (sum(x[i] for x in on) for i in range(3))
     tempo_ratio = result["tempo_bpm"] / clip["bpm"]
     return {"name": clip["name"], "set": clip["set"], "style": clip["style"],
-            "truth_looseness": round(looseness, 3), "excluded": looseness > 0.2,
+            "truth_looseness": round(looseness, 3), "excluded": bool(looseness > 0.2),
             "score_f1": round(_f1(bar_best[0], len(est), len(ref)), 4),
             "beat_f1": round(_f1(beat_m, len(est), len(ref)), 4),
             "onset_f1": round(_f1(om, oe, orf), 4),
             "meter_ok": bpb_est == clip["bpb"], "time_signature": ts,
-            "tempo_ratio": round(tempo_ratio, 3), "tempo_ok": abs(tempo_ratio - 1) < 0.04,
-            "downbeat_ok": beat_shift % clip["bpb"] == 0 if bpb_est == clip["bpb"] else False,
-            "n_est": len(est), "n_ref": len(ref)}
+            "tempo_ratio": round(tempo_ratio, 3), "tempo_ok": bool(abs(tempo_ratio - 1) < 0.04),
+            "downbeat_ok": bool(beat_shift % clip["bpb"] == 0) if bpb_est == clip["bpb"] else False,
+            "n_est": len(est), "n_ref": len(ref),
+            "drum_meter_margin": (result.get("drum_meter") or {}).get("margin_per_hit")}
 
 
 def run(sets, only=None, quiet=True):

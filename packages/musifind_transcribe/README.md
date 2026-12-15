@@ -40,6 +40,13 @@ a made-up score (silent stem, too few notes, missing file).
   ADTOF's single cymbal class is written as ride when it keeps time (3+ other cymbal hits within 2 beats) and as
   crash when it is a lone accent (GMD clips: 973/990 rides and 38/62 crashes written right; `written_as` in
   drum_events). `tests/check_musicxml.py` checks bar sums, beams and note types; `tests/test_drum_notation.py`.
+* Drum rhythm (drums only, after the shared beat grid): `drum_meter.py` re-chooses the beat level (tracker
+  tempo x1, 2, 1/2, 3/4, 4/3, 2/3, 3/2, plus a steady-tempo fit) and bar 1 from groove conventions:
+  P(16th position in the bar | drum) counted from the Groove MIDI Dataset train split (kick on 1, snare backbeat
+  on 2 and 4, ...), swing allowed, plus a tempo prior. Then `drum_grid.py` fine-tunes the phase within the beat
+  and writes swung 8ths straight. `drum_meter.drum_downbeat(events, beats)` gives the drum evidence for bar 1 to
+  the shared context. Measured with `eval_drums/score_eval.py` (hits on the right 16th of the right bar):
+  67 GMD human clips 0.50 -> 0.77, 26 swung variants 0.74 -> 0.76 (vs drum_grid alone), 3 synth songs 0.97 -> 0.98.
 * Low-confidence notes (< 0.4): `<notehead parentheses="yes">` + orange colour.
 
 ## Install (Python 3.12)
