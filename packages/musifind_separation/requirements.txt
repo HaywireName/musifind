@@ -1,5 +1,6 @@
 # System: ffmpeg and ffprobe on PATH.
-# Python 3.12+ (tested on 3.13). CPU works; CUDA is used automatically if present.
+# Python 3.12+ (tested on 3.13). CPU works; CUDA or Apple MPS is used automatically if present.
+# NVIDIA GPU: use requirements-gpu.txt instead (see its header).
 torch>=2.5
 demucs==4.1.0
 audio-separator[cpu]==0.49.1   # BS-RoFormer SW runner; use [gpu] on CUDA machines

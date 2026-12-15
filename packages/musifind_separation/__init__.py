@@ -12,11 +12,25 @@ from .separate import INSTRUMENTS, QUALITY, IsolationResult, isolate, get_model
 from .presence import analyze_presence
 
 __all__ = ["SeparationError", "AudioError", "AudioInfo", "probe", "INSTRUMENTS", "QUALITY",
-           "IsolationResult", "isolate", "analyze_presence", "get_model", "preload"]
+           "IsolationResult", "isolate", "analyze_presence", "get_model", "preload", "compute_info"]
 __version__ = "0.1.0"
 
 
 def preload():
-    """Load both models into memory (call once at worker start to avoid a cold first job)."""
+    """Load the models into memory (call once at worker start to avoid a cold first job).
+
+    BS-RoFormer SW is the default ("standard") model, so it is loaded first; the Demucs
+    models serve presence detection, the backup check and quality="fast".
+    """
+    import logging
+    from . import device, roformer
+    logging.getLogger("musifind_separation").info("Separation compute: %s", device.describe())
+    roformer.preload()
     get_model("htdemucs_6s")
     get_model("htdemucs_ft", 0)
+
+
+def compute_info() -> dict:
+    """Device/precision separation runs with, e.g. for a health endpoint."""
+    from . import device
+    return device.describe()
