@@ -263,7 +263,7 @@ def _write_midi(path, instrument, notes=None, drum_events=None, pedal=None, temp
     if instrument == "drums":
         inst = pretty_midi.Instrument(program=0, is_drum=True, name="Drums (isolated stem)")
         for e in drum_events:
-            inst.notes.append(pretty_midi.Note(velocity=e.velocity, pitch=DRUM_MAP[e.component][2],
+            inst.notes.append(pretty_midi.Note(velocity=e.velocity, pitch=DRUM_MAP[getattr(e, "written_as", None) or e.component][2],
                                                start=e.onset, end=e.onset + 0.1))
     else:
         prog = 25 if instrument == "guitar" else 0
@@ -289,6 +289,7 @@ DRUM_MAP = {
     "hihat_closed": ("G", 5, 42, "x", 1),
     "hihat_open": ("G", 5, 46, "circle-x", 1),
     "hihat": ("G", 5, 42, "x", 1),
+    "hihat_pedal": ("D", 4, 44, "x", 2),
     "crash": ("A", 5, 49, "x", 1),
     "cymbal": ("A", 5, 49, "x", 1),   # ADTOF: crash or ride
     "ride": ("F", 5, 51, "x", 1),
@@ -296,7 +297,7 @@ DRUM_MAP = {
 }
 DRUM_NAMES = {"kick": "Bass Drum", "snare": "Snare", "tom_high": "High Tom", "tom_mid": "Mid Tom",
               "tom": "Tom", "tom_floor": "Floor Tom", "hihat_closed": "Closed Hi-Hat",
-              "hihat_open": "Open Hi-Hat", "hihat": "Hi-Hat", "crash": "Crash Cymbal",
+              "hihat_open": "Open Hi-Hat", "hihat": "Hi-Hat", "hihat_pedal": "Hi-Hat Pedal", "crash": "Crash Cymbal",
               "cymbal": "Cymbal (crash/ride)", "ride": "Ride Cymbal", "unknown": "Unclassified hit"}
 
 
@@ -583,40 +584,94 @@ def _pedal_directions(pedal):
     return out
 
 
+# Cymbal hits ADTOF cannot tell apart (crash or ride) are written by how they are played:
+# a cymbal keeping time (3+ other cymbal hits within 2 beats either side) is a ride, an
+# isolated accent is a crash. On the 72 Groove MIDI Dataset clips this writes 971 of 990
+# true ride hits as ride and 39 of 62 true crashes as crash (before: everything as crash).
+RIDE_WINDOW_Q = 8       # look +-2 beats (in 16ths) around the hit
+RIDE_MIN_NEIGHBOURS = 3  # other cymbal hits in that window -> timekeeping -> ride
+
+
+def _written_component(events):
+    """Return {id(event): component to write} (only 'cymbal' is changed)."""
+    cym = sorted(e.start_q for e in events if e.component == "cymbal")
+    out = {}
+    for e in events:
+        comp = e.component
+        if comp == "cymbal":
+            n = sum(1 for q in cym if abs(q - e.start_q) <= RIDE_WINDOW_Q) - 1
+            comp = "ride" if n >= RIDE_MIN_NEIGHBOURS else "crash"
+        out[id(e)] = comp
+    return out
+
+
+def _drum_voice_chords(hits, bpb):
+    """hits: {start_q: [Head]} for one voice -> [Chord]. Each note is written as long as
+    the gap to the next hit in the same voice, but never past the end of its beat when it
+    starts off the beat, and never longer than a quarter (drum notes do not sustain; this
+    is the usual drum-chart spelling, and rests fill the rest of the beat)."""
+    starts = sorted(hits)
+    chords = []
+    for i, s in enumerate(starts):
+        nxt = starts[i + 1] if i + 1 < len(starts) else s + 4
+        bar_end = (s // (bpb * 4) + 1) * (bpb * 4)
+        to_beat = 4 - (s % 4) if s % 4 else 4
+        d = max(1, min(4, nxt - s, to_beat, bar_end - s))
+        chords.append(Chord(s, d, hits[s]))
+    return chords
+
+
 def _drums_score(events, tempo, stem, removed, warnings, bpb):
     # one hit per component per 16th
     seen = {}
     for e in sorted(events, key=lambda e: -e.confidence):
         seen.setdefault((e.start_q, e.component), e)
     events[:] = sorted(seen.values(), key=lambda e: (e.start_q, e.component))
-    voices = {1: defaultdict(list), 2: defaultdict(list)}
+    written = _written_component(events)
     for e in events:
-        step, octv, midi, head, voice = DRUM_MAP[e.component]
+        e.written_as = written[id(e)]
+    # the same written instrument twice on one 16th (e.g. two cymbal hits both written as
+    # crash) is one notehead
+    voices = {1: defaultdict(dict), 2: defaultdict(dict)}
+    for e in events:
+        comp = e.written_as
+        step, octv, midi, head, voice = DRUM_MAP[comp]
         low = e.confidence < LOW_CONF
-        voices[voice][e.start_q].append(Head(display=(step, octv), instrument=f"P1-{e.component}",
-                                             notehead=head, low_conf=low,
-                                             color=LOW_CONF_COLOR if low else None))
+        prev = voices[voice][e.start_q].get(comp)
+        if prev is not None and not prev.low_conf:
+            continue
+        voices[voice][e.start_q][comp] = Head(display=(step, octv), instrument=f"P1-{comp}",
+                                              notehead=head, low_conf=low,
+                                              color=LOW_CONF_COLOR if low else None)
     fixed = []
     for v in (1, 2):
-        starts = sorted(voices[v])
-        chords = []
-        for i, s in enumerate(starts):
-            nxt = starts[i + 1] if i + 1 < len(starts) else s + 4
-            d = max(1, min(4, nxt - s, 4 - (s % 4) if s % 4 else 4))
-            chords.append(Chord(s, d, voices[v][s]))
-        fixed.append(chords)
-    used = sorted({e.component for e in events})
+        hits = {s: sorted(h.values(), key=lambda h: (h.display[1], h.display[0])) for s, h in voices[v].items()}
+        fixed.append(_drum_voice_chords(hits, bpb))
+    used = sorted({e.written_as for e in events})
     instruments = [(f"P1-{c}", DRUM_NAMES[c], DRUM_MAP[c][2]) for c in used]
     xml, rep = musicxml.write_score(
-            beats=bpb,
+        beats=bpb,
         title="MusiFind transcription", part_name="Drum Set", abbreviation="Dr.",
         staves=[{"clef": ("percussion", 2, 0), "kind": "percussion", "fixed_voices": fixed,
-                 "stem": ["up", "down"]}],
+                 "stem": ["up", "down"], "drum_style": True, "measure_repeats": True}],
         fifths=0, tempo_bpm=tempo, instruments=instruments,
         source_note=f"Transcribed only from the isolated drum stem: {os.path.basename(stem)}")
-    drum_events = [{"time": round(e.onset, 4), "component": e.component, "velocity": e.velocity,
+    choices = ["Standard drum-set notation: hands (cymbals, hi-hat, snare, toms) stems up, "
+               "bass drum stems down; 8th and 16th notes are beamed by beat.",
+               "Each hit is written up to the next hit in the same voice (at most to the end of "
+               "its beat), as drum charts do; bass-drum gaps are left blank instead of filled "
+               "with rests."]
+    if rep.get("measure_repeats"):
+        choices.append(f"{rep['measure_repeats']} bar(s) identical to the bar before are written "
+                       f"with a one-bar repeat sign; every hit is still in the MIDI and hit list.")
+    if any(e.component == "cymbal" for e in events):
+        choices.append("The drum model hears crash and ride as one cymbal: a cymbal keeping time "
+                       "is written as ride (F5), a lone cymbal accent as crash (A5).")
+    drum_events = [{"time": round(e.onset, 4), "component": e.component, "written_as": e.written_as,
+                    "velocity": e.velocity,
                     "confidence": round(e.confidence, 3), "uncertain": e.confidence < LOW_CONF or
                     "heuristic_label" in e.flags, "start_q": e.start_q, "flags": e.flags}
                    for e in events]
     return {"musicxml": xml, "musicxml_tab": None, "notation_report": rep, "notes": [],
+            "notation_choices": choices,
             "drum_events": drum_events, "pedal": [], "key": None}

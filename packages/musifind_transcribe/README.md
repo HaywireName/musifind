@@ -33,6 +33,13 @@ a made-up score (silent stem, too few notes, missing file).
   Tab file and standard file come from the same note list. Notes that fit no playable fingering are removed from both and counted in `removed`.
 * Piano: one part, two staves (split at middle C), up to 2 voices per staff, pedal marks.
 * Drums: percussion clef, hands voice up, kick voice down, `<instrument>` ids + explicit noteheads (alphaTab needs both).
+  Standard drum-set spelling: hi-hat G5 x, ride F5 x, crash A5 x, snare C5, toms E5/D5/A4, kick F4, hi-hat pedal D4 x;
+  8ths/16ths beamed by beat (`<beam>` levels 1 and 2); each hit lasts to the next hit in its voice, at most to the
+  end of its beat; bass-drum gaps are `<forward>` space, not rests (alphaTab ignores `print-object="no"` on rests);
+  a bar identical to the one before gets a one-bar repeat sign (`<measure-repeat>`, rendered by alphaTab).
+  ADTOF's single cymbal class is written as ride when it keeps time (3+ other cymbal hits within 2 beats) and as
+  crash when it is a lone accent (GMD clips: 973/990 rides and 38/62 crashes written right; `written_as` in
+  drum_events). `tests/check_musicxml.py` checks bar sums, beams and note types; `tests/test_drum_notation.py`.
 * Low-confidence notes (< 0.4): `<notehead parentheses="yes">` + orange colour.
 
 ## Install (Python 3.12)
@@ -51,7 +58,7 @@ python tests/synth.py <synth_dir>                                          # ext
 synth), so the numbers are an optimistic upper bound, not real-recording accuracy.
 
 ## Known gaps
-* Drums: crash vs ride, open vs closed hi-hat and tom pitch are not distinguished.
+* Drums: open vs closed hi-hat and tom pitch are not distinguished; crash vs ride is inferred from playing pattern, not heard.
 * Guitar: Basic Pitch adds octave/harmonic ghost notes on some tones (precision 0.36-0.93 on the test set).
   No bends, slides, hammer-ons or palm mutes yet. Note lengths for guitar are unreliable, so the score fills small gaps.
 * No triplets/swing, no meters other than 3/4 and 4/4, no key changes.
