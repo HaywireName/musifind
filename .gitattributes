@@ -10,3 +10,5 @@
 *.bat text eol=crlf
 *.cmd text eol=crlf
 *.ico binary
+*.sh text eol=lf
+*.command text eol=lf
