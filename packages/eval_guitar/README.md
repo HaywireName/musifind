@@ -87,3 +87,50 @@ Per-track numbers are in `transcription_after_guitar_model.json`.
 
 Caveats: 4 real mixes and 3 synthetic songs is a small test set. GuitarSet is jazz, funk, bossa nova,
 rock, and singer-songwriter on one acoustic guitar. Distorted electric guitar is not covered by any real test yet.
+
+## Written-score correctness (Dec 15, music-theory post-processing)
+
+Note F1 above measures what the model *heard*. `score_eval.py` measures what the *score says*:
+each written note's bar/16th position is mapped back to seconds through the beat grid, so a
+note on the wrong 16th, a strum split over two 16ths, or a wrong tempo all count as errors.
+It also checks key signature, accidentals, symbols per note and whether the tab puts each note
+on the string the player really used (GuitarSet records this per note).
+
+Test material: `cache_raw.py` cuts the first 30 s of GuitarSet mic recordings and caches the
+guitar model's raw notes, so post-processing runs in seconds. Tuned on player 00 (20 tracks);
+the numbers below are on players 02 and 04 (40 tracks never used for tuning) + the 3 synthetic songs.
+
+| Held-out (43 tracks) | before | after |
+|---|---|---|
+| Written-score note F1 (tracked beats) | 0.794 | **0.819** |
+| Written-score note F1 (true beats) | 0.830 | **0.877** |
+| Note F1 (heard notes) | 0.900 | 0.904 |
+| Precision | 0.889 | 0.903 |
+| Notes needing an accidental | 7.2% | 6.6% |
+| True strums written split over two positions | 1.2% | 0% |
+| Tab: note on the right string, comping | 0.595 | **0.736** |
+| Tab: note on the right string, solos | 0.221 | **0.617** |
+
+What changed (`guitar_theory.py`, `guitar_rhythm.py`, `tab.py`):
+- **Strums** (onsets within 30 ms, 80 ms total) are written at one position.
+- **Beat-grid offset**: the tracked beats sat ~25 ms after the guitar's onsets on every track,
+  which pushed notes played just before a beat onto the wrong 16th. One constant offset is
+  estimated from notes near 8th positions and the grid is shifted (max 80 ms).
+- **Wrong-note cleanup** (before quantization): a weak same-pitch re-onset within 150 ms is merged
+  into the ringing note; short (< 80 ms) weak notes are dropped; of two notes a semitone apart
+  struck together, the weaker is dropped; a weak note whose pitch class is nearly absent from
+  the surrounding 16 s of the part is dropped (strong chromatic notes are kept).
+- **Tab**: a hand-position model (index finger at fret p covers p..p+3, one-fret stretch) with
+  a Viterbi search over positions for the whole piece; changing position costs extra, open
+  strings are no longer a bonus, and a string still ringing is not reused. Solos now stay in
+  one box up the neck instead of being dragged to open position. Open chords keep their usual shapes.
+
+Tried and dropped (no gain on the tuning set): triplet detection (GuitarSet has none; the synthetic
+waltz's 8th-note triplets are still rounded to 16ths, tuplets are not written yet), shortening or
+lengthening written note ends, dropping unplayable chord notes before tab (tab already does it),
+stronger low-position and chord-shape priors for tab.
+
+What still limits the score, and is outside the guitar step: the beat tracker reads bossa nova
+at 2/3 of the real tempo on some tracks (tempo right on 72% of held-out tracks), and the key
+signature is right on 63%. Both belong to the shared key/tempo/meter analysis.
+Per-track numbers: `score_before_*.json`, `score_after_*.json`.
