@@ -5,8 +5,10 @@ core.transcribe (real audio) and by eval_piano (ground-truth benchmark), so anyt
 measured by the benchmark is exactly what users get.
 
 Stages (each replaceable on its own):
-    1. quantize      seconds -> 16th-note grid positions (start_q, dur_q)
-    2. cleanup       same-pitch overlaps, chord onsets, durations
+    1. quantize      seconds -> written positions (start_t, dur_t in pquant.TPQ ticks per
+                     quarter: 32nds and triplets; start_q/dur_q stay in 16ths)
+    2. cleanup       same-pitch overlaps, transcriber junk
+    4b. durations    written lengths, per hand (needs the staff split)
     3. key/spelling  key signature + per-note (step, alter, octave)
     4. staff split   which hand / staff each note goes on
     5. voices        voices inside each staff (writer allocates by default)
@@ -14,7 +16,7 @@ Stages (each replaceable on its own):
 """
 from __future__ import annotations
 
-from . import rhythm, keys, musicxml
+from . import rhythm, keys, musicxml, pquant
 from .musicxml import Head, LOW_CONF_COLOR
 
 LOW_CONF = 0.4
@@ -26,13 +28,19 @@ def _merge_overlaps(notes):
 
 
 def quantize(notes, grid, phase, bpb):
-    """Stage 1. Returns bar0 (grid index of bar 1, beat 1)."""
-    return rhythm.quantize(notes, grid, phase, beats_per_bar=bpb)
+    """Stage 1. Returns (bar0 = grid index of bar 1 beat 1, beat_div = per-beat subdivision)."""
+    return pquant.quantize(notes, grid, phase, bpb)
 
 
 def cleanup(notes, bpb):
     """Stage 2."""
-    return _merge_overlaps(notes)
+    return pquant.merge_overlaps(notes)
+
+
+def durations(notes, bpb, beat_div):
+    """Stage 4b: written note lengths (uses n.staff: a note usually lasts until the next
+    note in the same hand)."""
+    pquant.durations(notes, beat_div)
 
 
 def key_and_spelling(notes, bpb):
@@ -60,22 +68,26 @@ def _head(n):
 def notate(notes, grid, phase, bpb, tempo, pedal=(), source_note="", title="MusiFind transcription"):
     """Run all stages. `notes` are NoteEvents with onset/offset in seconds (start_q is
     recomputed here). pedal: list of {start, end} in seconds (start_q/end_q are set)."""
-    bar0 = quantize(notes, grid, phase, bpb)
+    bar0, beat_div = quantize(notes, grid, phase, bpb)
     notes = cleanup(notes, bpb)
     key = key_and_spelling(notes, bpb)
     hand_split = split_staves(notes, bpb)
-    for p in pedal:
+    durations(notes, bpb, beat_div)
+    T = pquant.TPQ   # noqa: N806
+    for p in pedal:   # pedal marks: on the 16th grid, in score ticks
         p["start_q"] = max(0, int(round((rhythm.time_to_beat(p["start"], grid) - bar0) * rhythm.SUBDIV)))
         p["end_q"] = max(p["start_q"] + 1,
                          int(round((rhythm.time_to_beat(p["end"], grid) - bar0) * rhythm.SUBDIV)))
-    rh = [(n.start_q, n.dur_q, _head(n)) for n in notes if n.staff == 1]
-    lh = [(n.start_q, n.dur_q, _head(n)) for n in notes if n.staff == 2]
+    pedal_t = [{"start_q": p["start_q"] * pquant.SIXTEENTH, "end_q": p["end_q"] * pquant.SIXTEENTH}
+               for p in pedal]
+    rh = [(n.start_t, n.dur_t, _head(n)) for n in notes if n.staff == 1]
+    lh = [(n.start_t, n.dur_t, _head(n)) for n in notes if n.staff == 2]
     from .core import _pedal_directions
     xml, rep = musicxml.write_score(
         beats=bpb, title=title, part_name="Piano", abbreviation="Pno.",
-        staves=[{"clef": ("G", 2, 0), "kind": "pitched", "chords": musicxml.build_chords(rh, legato_fill=2)},
-                {"clef": ("F", 4, 0), "kind": "pitched", "chords": musicxml.build_chords(lh, legato_fill=2),
-                 "directions": _pedal_directions(list(pedal))}],
-        fifths=key["fifths"], tempo_bpm=tempo, source_note=source_note)
+        staves=[{"clef": ("G", 2, 0), "kind": "pitched", "chords": musicxml.build_chords(rh, legato_fill=pquant.LEGATO_FILL)},
+                {"clef": ("F", 4, 0), "kind": "pitched", "chords": musicxml.build_chords(lh, legato_fill=pquant.LEGATO_FILL),
+                 "directions": _pedal_directions(pedal_t)}],
+        fifths=key["fifths"], tempo_bpm=tempo, source_note=source_note, divisions=T)
     return {"musicxml": xml, "notes": notes, "key": key, "bar0": bar0,
             "notation_report": rep, "hand_split": hand_split, "guesses": []}

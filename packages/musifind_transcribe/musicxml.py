@@ -23,6 +23,48 @@ LOW_CONF_COLOR = "#E8590C"
 _TYPES = {16: ("whole", 0), 12: ("half", 1), 8: ("half", 0), 6: ("quarter", 1),
           4: ("quarter", 0), 3: ("eighth", 1), 2: ("eighth", 0), 1: ("16th", 0)}
 _ALLOWED = sorted(_TYPES, reverse=True)
+# Plain note values as (length in 1/32 of a quarter, type, dots).
+# Used for scores written with a finer `divisions` (piano: 24 per quarter, which holds
+# 32nds and 8th/16th triplets as whole numbers). With divisions=4 this is exactly _TYPES.
+_VALUES_32 = [(128, "whole", 0), (96, "half", 1), (64, "half", 0), (48, "quarter", 1),
+              (32, "quarter", 0), (24, "eighth", 1), (16, "eighth", 0), (12, "16th", 1),
+              (8, "16th", 0), (4, "32nd", 0)]
+
+
+def _type_table(div):
+    """{duration in divisions: (type, dots)} for plain (non-tuplet) values."""
+    if div == SUBDIV:
+        return _TYPES
+    return {v * div // 32: (t, d) for v, t, d in _VALUES_32 if (v * div) % 32 == 0}
+
+
+def _trip_table(div):
+    """Triplet values (3 in the time of 2): actual length -> written type.
+    A triplet 8th lasts a third of a beat but is written with an eighth-note head."""
+    out = {}
+    for d, td in _type_table(div).items():
+        if (2 * d) % 3 == 0 and 2 * d // 3 > 0:
+            out[2 * d // 3] = td
+    return {d: td for d, td in out.items() if d <= div}   # tuplets stay inside one beat
+
+
+def _duple_unit(div):
+    """Smallest straight value expressible at this resolution (32nd if possible).
+    Boundaries off this unit can only be written as triplets."""
+    for k in (8, 4, 2, 1):
+        if div % k == 0:
+            return div // k
+
+
+def triplet_beats(chords, div):
+    """Beats (absolute index) in which some chord starts or ends on a triplet position."""
+    du = _duple_unit(div)
+    out = set()
+    for c in chords:
+        for b in (c.start, c.start + c.dur):
+            if b % du:
+                out.add(b // div)
+    return out
 
 
 @dataclass
@@ -46,23 +88,38 @@ class Chord:
     heads: list = field(default_factory=list)
 
 
-def _pieces(start, dur, bar_q=BAR_Q):
-    """Split a duration into notatable, beat-respecting tied pieces (4/4 or 3/4)."""
+def _pieces(start, dur, bar_q=BAR_Q, div=SUBDIV, trip=frozenset()):
+    """Split a duration into notatable, beat-respecting tied pieces (2/4, 3/4, 4/4).
+    `trip`: beats written as triplets; pieces there never cross the beat."""
+    table = _type_table(div)
+    allowed = sorted(table, reverse=True)
+    trip_allowed = sorted(_trip_table(div), reverse=True) if trip else []
     out = []
     pos, rem = start, dur
     while rem > 0:
         in_bar = pos % bar_q
         to_bar = bar_q - in_bar
-        if in_bar == 0:
+        vals = allowed
+        if pos // div in trip:
+            limit = div - pos % div
+            vals = trip_allowed
+        elif in_bar == 0:
             limit = bar_q
-        elif in_bar == 8 and bar_q == 16:
-            limit = 8
-        elif in_bar % SUBDIV == 0:
-            limit = SUBDIV          # beats 2 and 4: don't cross the middle of the bar
+        elif in_bar == 2 * div and bar_q == 4 * div:
+            limit = 2 * div
+        elif in_bar % div == 0:
+            limit = div          # beats 2 and 4: don't cross the middle of the bar
         else:
-            limit = SUBDIV - (in_bar % SUBDIV)   # off-beat: run to next beat
+            limit = div - (in_bar % div)   # off-beat: run to next beat
         take = min(rem, limit, to_bar)
-        v = next(a for a in _ALLOWED if a <= take)
+        if trip and vals is allowed:   # a straight value must stop where a triplet beat starts
+            b = pos // div + 1
+            while b * div < pos + take:
+                if b in trip:
+                    take = b * div - pos
+                    break
+                b += 1
+        v = next((a for a in vals if a <= take), take)   # (take: unwritable remainder, kept exact)
         out.append((pos, v))
         pos += v
         rem -= v
@@ -141,8 +198,24 @@ def _spelling(head, alters):
     return spell(head.pitch, 0 if alters is None else alters["_fifths"])
 
 
+def _tuplet_xml(tup, first_head=True):
+    """tup = (actual, normal, normal_type, starts_group, ends_group) or None.
+    Returns (time-modification xml, tuplet notations xml)."""
+    if not tup:
+        return "", ""
+    actual, normal, ntype, t_start, t_stop = tup
+    tm = (f"<time-modification><actual-notes>{actual}</actual-notes><normal-notes>{normal}"
+          f"</normal-notes><normal-type>{ntype}</normal-type></time-modification>")
+    nots = ""
+    if first_head and t_start:
+        nots += '<tuplet type="start" bracket="yes"/>'
+    if first_head and t_stop:
+        nots += '<tuplet type="stop"/>'
+    return tm, nots
+
+
 def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_stop,
-              acc_state, alters, stem, is_tab):
+              acc_state, alters, stem, is_tab, value=None, tup=None):
     o = []
     attr = f' color="{head.color}"' if head.color else ""
     o.append(f"<note{attr}>")
@@ -164,8 +237,9 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
     if tie_start:
         o.append('<tie type="start"/>')
     o.append(f"<voice>{voice}</voice>")
-    t, dots = _TYPES[dur]
+    t, dots = value or _TYPES[dur]
     o.append(f"<type>{t}</type>" + "<dot/>" * dots)
+    tm, tup_nots = _tuplet_xml(tup, not chord_flag)
     # accidental display (standard notation only)
     if head.pitch is not None and not is_tab and not tie_stop:
         step, alter, octave = _spelling(head, alters)
@@ -175,6 +249,7 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
             name = {2: "double-sharp", 1: "sharp", -1: "flat", -2: "flat-flat", 0: "natural"}[alter]
             o.append(f"<accidental>{name}</accidental>")
             acc_state[key] = alter
+    o.append(tm)
     if stem and not is_tab:
         o.append(f"<stem>{stem}</stem>")
     if head.notehead or head.low_conf or head.color or head.display is not None:
@@ -183,7 +258,7 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
             nattr += f' color="{head.color}"'
         o.append(f"<notehead{nattr}>{head.notehead or 'normal'}</notehead>")
     o.append(f"<staff>{staff}</staff>")
-    nots = []
+    nots = [tup_nots] if tup_nots else []
     if tie_stop:
         nots.append('<tied type="stop"/>')
     if tie_start:
@@ -196,22 +271,50 @@ def _note_xml(head: Head, start, dur, voice, staff, chord_flag, tie_start, tie_s
     return "".join(o)
 
 
-def _rest_xml(dur, voice, staff, hidden, measure_rest=False):
+def _rest_xml(dur, voice, staff, hidden, measure_rest=False, value=None, tup=None):
     vis = ' print-object="no"' if hidden else ""
     if measure_rest:   # whole-bar rest: no <type>, renderer centres it
         return (f'<note{vis}><rest measure="yes"/><duration>{dur}</duration><voice>{voice}</voice>'
                 f"<staff>{staff}</staff></note>")
-    t, dots = _TYPES[dur]
+    t, dots = value or _TYPES[dur]
     rest = '<rest measure="yes"/>' if measure_rest else "<rest/>"
+    tm, tup_nots = _tuplet_xml(tup)
     return (f"<note{vis}>{rest}<duration>{dur}</duration><voice>{voice}</voice>"
-            f"<type>{t}</type>" + "<dot/>" * dots + f"<staff>{staff}</staff></note>")
+            f"<type>{t}</type>" + "<dot/>" * dots + tm + f"<staff>{staff}</staff>"
+            + (f"<notations>{tup_nots}</notations>" if tup_nots else "") + "</note>")
+
+
+def _value_and_tuplet(seq, i, div, trip):
+    """Written value (type, dots) and tuplet info for piece i of a voice's measure."""
+    ps, pd = seq[i][0], seq[i][1]
+    beat = ps // div
+    if beat not in trip:
+        return _type_table(div).get(pd, _nearest_value(pd, _type_table(div))), None
+    table = _trip_table(div)
+    group = [p for p in seq if p[0] // div == beat]
+    # six 16th-triplets read as a sextuplet; anything else as "3 in the time of 2" 8ths
+    six = all(p[1] * 6 <= div for p in group)
+    tup = (6, 4, "16th") if six else (3, 2, "eighth")
+    first = i == 0 or seq[i - 1][0] // div != beat
+    last = i == len(seq) - 1 or seq[i + 1][0] // div != beat
+    return table.get(pd, _nearest_value(pd, table)), tup + (first, last)
+
+
+def _nearest_value(d, table):
+    """Fallback for a length no single value expresses (should not happen with a
+    consistent grid): the written value closest to it, so the XML stays valid."""
+    return table[min(table, key=lambda k: abs(k - d))]
 
 
 def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_bpm,
-                instruments=None, source_note="", tab_tuning=None, abbreviation=""):
+                instruments=None, source_note="", tab_tuning=None, abbreviation="",
+                divisions=DIVISIONS):
     """staves: list of dicts {clef: (sign, line, octave_change), chords: [Chord], kind}
-    kind in {"pitched", "tab", "percussion"}."""
-    BAR_Q = beats * SUBDIV  # noqa: N806  (shadows the 4/4 default)
+    kind in {"pitched", "tab", "percussion"}.
+    divisions: chord start/dur units per quarter (default 4 = 16ths). With a finer value
+    (e.g. 24) beats whose notes start or end on triplet positions are written as triplets."""
+    div = divisions
+    BAR_Q = beats * div  # noqa: N806  (shadows the 4/4 default)
     alters = key_alters(fifths)
     alters["_fifths"] = fifths
     n_staves = len(staves)
@@ -264,7 +367,7 @@ def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_b
         m_start, m_end = m * BAR_Q, (m + 1) * BAR_Q
         w.add(f'<measure number="{m + 1}">')
         if m == 0:
-            a = [f"<attributes><divisions>{DIVISIONS}</divisions>"]
+            a = [f"<attributes><divisions>{div}</divisions>"]
             if staves[0]["kind"] != "percussion":
                 a.append(f"<key><fifths>{fifths}</fifths></key>")
             a.append(f"<time><beats>{beats}</beats><beat-type>4</beat-type></time>")
@@ -322,29 +425,32 @@ def write_score(path=None, *, beats=4, title, part_name, staves, fifths, tempo_b
                     flush(m_end)
                     w.add(_rest_xml(BAR_Q, voice_no, staff_no, False, measure_rest=True))
                     continue
+                trip = triplet_beats(v, div) if div != SUBDIV else frozenset()
+                seq = []   # (pos, dur, chord or None for a rest, tie_stop, tie_start)
                 for c in in_m:
                     cs = max(c.start, m_start)
                     if cs > pos:
-                        for rs, d in _pieces(pos, cs - pos, BAR_Q):
-                            flush(rs)
-                            w.add(_rest_xml(d, voice_no, staff_no, hidden=(vi > 0)))
+                        seq += [(rs, d, None, False, False) for rs, d in _pieces(pos, cs - pos, BAR_Q, div, trip)]
                         pos = cs
                     ce = min(c.start + c.dur, m_end)
-                    pieces = _pieces(c.start, c.dur, BAR_Q)
-                    for ps, pd in pieces:
+                    for ps, pd in _pieces(c.start, c.dur, BAR_Q, div, trip):
                         if ps < m_start or ps >= m_end:
                             continue
-                        flush(ps)
-                        tie_stop = ps > c.start
-                        tie_start = ps + pd < c.start + c.dur
-                        for hi, h in enumerate(sorted(c.heads, key=lambda h: (h.pitch or 0))):
-                            w.add(_note_xml(h, ps, pd, voice_no, staff_no, hi > 0, tie_start,
-                                            tie_stop, acc_state, alters, stem, is_tab))
+                        seq.append((ps, pd, c, ps > c.start, ps + pd < c.start + c.dur))
                     pos = ce
                 if pos < m_end:
-                    for rs, d in _pieces(pos, m_end - pos, BAR_Q):
-                        flush(rs)
-                        w.add(_rest_xml(d, voice_no, staff_no, hidden=(vi > 0)))
+                    seq += [(rs, d, None, False, False) for rs, d in _pieces(pos, m_end - pos, BAR_Q, div, trip)]
+                for i, (ps, pd, c, tie_stop, tie_start) in enumerate(seq):
+                    flush(ps)
+                    value, tup = None, None
+                    if div != SUBDIV:
+                        value, tup = _value_and_tuplet(seq, i, div, trip)
+                    if c is None:
+                        w.add(_rest_xml(pd, voice_no, staff_no, hidden=(vi > 0), value=value, tup=tup))
+                        continue
+                    for hi, h in enumerate(sorted(c.heads, key=lambda h: (h.pitch or 0))):
+                        w.add(_note_xml(h, ps, pd, voice_no, staff_no, hi > 0, tie_start,
+                                        tie_stop, acc_state, alters, stem, is_tab, value, tup))
                 flush(m_end)
             assert used_any
         w.add("</measure>")
