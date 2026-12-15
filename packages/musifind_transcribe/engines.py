@@ -138,7 +138,43 @@ def _transkun_model(device="cpu"):
     ckpt = torch.load(str(base / "2.0.pt"), map_location=device)
     model.load_state_dict(ckpt.get("best_state_dict", ckpt.get("state_dict")), strict=False)
     model.eval()
+    _transkun_speedups(model)
     return model
+
+
+def _tk_mha_forward(self, query, key=None, value=None):
+    """MultiHeadAttentionKernel.forward (kernel=None) with q/k/v folded to 4-D, so
+    scaled_dot_product_attention can use its fused (flash) kernels instead of the math
+    fallback it takes for 5-D inputs. Same maths; ~1.5x faster forward on CPU."""
+    import torch.nn.functional as F
+    if key is None:
+        key = query
+    if value is None:
+        value = key
+    h, d = self.num_heads, self.head_dim
+    q = (query @ self.q_proj_weight).unflatten(-1, (h, d)).transpose(-2, -3)
+    k = (key @ self.k_proj_weight).unflatten(-1, (h, d)).transpose(-2, -3)
+    v = (value @ self.v_proj_weight).unflatten(-1, (h, d)).transpose(-2, -3)
+    lead = q.shape[:-3]
+    out = F.scaled_dot_product_attention(q.reshape(-1, *q.shape[-3:]), k.reshape(-1, *k.shape[-3:]),
+                                         v.reshape(-1, *v.shape[-3:]))
+    out = out.reshape(*lead, *out.shape[-3:])
+    return self.out_proj(out.transpose(-2, -3).flatten(-2, -1))
+
+
+def _transkun_speedups(model):
+    """Inference-only tweaks that keep Transkun's maths (notes identical up to float rounding)."""
+    import types
+    try:
+        from transkun.LayersTransformer import MultiHeadAttentionKernel
+    except Exception:
+        return
+    # gradient checkpointing is a training feature; at inference it only adds overhead
+    if hasattr(model, "backbone") and hasattr(model.backbone, "useGradientCheckpoint"):
+        model.backbone.useGradientCheckpoint = False
+    for mod in model.modules():
+        if isinstance(mod, MultiHeadAttentionKernel) and getattr(mod, "kernel", "x") is None:
+            mod.forward = types.MethodType(_tk_mha_forward, mod)
 
 
 def transkun_available():
@@ -148,6 +184,157 @@ def transkun_available():
         return True
     except Exception:
         return False
+
+
+# ---- Transkun, batched -------------------------------------------------------------------
+# Transkun.transcribe() runs one 16 s segment (8 s hop) at a time: transformer forward, then the
+# semi-CRF Viterbi, then a backtrack whose start positions depend on the previous segment.
+# Only the backtrack is sequential: the forward pass and the Viterbi DP do not depend on the
+# start positions. So we run the forward + DP for TRANSKUN_GROUP segments at once and replay
+# Transkun's own transcribe()/transcribeFrames() code over the precomputed results (through a
+# proxy object), which keeps the note output the same as the stock path.
+TRANSKUN_GROUP = int(os.environ.get("MUSIFIND_TRANSKUN_GROUP", "4"))
+
+_tk_jit = {}
+
+
+def _tk_crf_fns():
+    """TorchScript copies of Transkun's viterbiBackward, split into the DP and the backtrack."""
+    if _tk_jit:
+        return _tk_jit["dp"], _tk_jit["bt"]
+    import torch
+    from typing import List, Tuple
+
+    @torch.jit.script
+    def dp(score: torch.Tensor, noiseScore: torch.Tensor):
+        # score: [T(end), T(begin), nBatch], same as CRF.viterbiBackward
+        T = score.shape[0]
+        nBatch = score.shape[2]
+        q = torch.zeros(T, nBatch, device=score.device)
+        ptr = []
+        scoreT = score.transpose(0, 1).contiguous()
+        q[T - 1] = score[T - 1, T - 1, :] * (score[T - 1, T - 1, :] > 0)
+        for i in range(1, T):
+            subScore = scoreT[T - i - 1, T - i:, :]
+            tmp = torch.cat([q[T - i:T - i + 1, :] + noiseScore[T - i - 1, :],
+                             q[T - i:, :] + subScore], dim=0)
+            curV, selection = tmp.max(dim=0)
+            ptr.append(selection - 1)
+            singletonMask = score[T - i - 1, T - i - 1, :] > 0
+            q[T - i - 1] = curV + score[T - i - 1, T - i - 1, :] * singletonMask
+        ptrT = torch.stack(ptr, dim=0).cpu()
+        diag = (torch.diagonal(score, dim1=0, dim2=1) > 0).cpu()
+        return ptrT, diag
+
+    @torch.jit.script
+    def bt(ptr: torch.Tensor, diagIncl: torch.Tensor, col0: int, nCol: int,
+           forcedStartPos: List[int]) -> List[List[Tuple[int, int]]]:
+        T = diagIncl.shape[1]
+        result: List[List[Tuple[int, int]]] = []
+        for c in range(nCol):
+            idx = col0 + c
+            j = forcedStartPos[c]
+            cur: List[Tuple[int, int]] = []
+            curDiag = diagIncl[idx]
+            while j < T - 1:
+                sel = int(ptr[T - j - 2][idx])
+                if bool(curDiag[j]):
+                    cur.append((j, j))
+                if sel < 0:
+                    j += 1
+                else:
+                    i = sel + j + 1
+                    cur.append((j, i))
+                    j = i
+            if bool(curDiag[T - 1]):
+                cur.append((T - 1, T - 1))
+            result.append(cur)
+        return result
+
+    _tk_jit["dp"], _tk_jit["bt"] = dp, bt
+    return dp, bt
+
+
+class _TkSegCRF:
+    """Stands in for CRF.NeuralSemiCRFInterval of one segment; DP already done for the group."""
+
+    def __init__(self, ptr, diag, col0, ncol):
+        self.ptr, self.diag, self.col0, self.ncol = ptr, diag, col0, ncol
+
+    def decode(self, forcedStartPos=None, forward=False):
+        _, bt = _tk_crf_fns()
+        start = list(forcedStartPos) if forcedStartPos is not None else [0] * self.ncol
+        return bt(self.ptr, self.diag, self.col0, self.ncol, start)
+
+
+class _TkBatchedProxy:
+    """Delegates to the Transkun model, but serves transcribeFrames' forward pass + CRF from
+    batched precomputation over groups of segments."""
+
+    def __init__(self, model, segments, group):
+        self._m, self._segs, self._group = model, segments, max(1, group)
+        self._k = 0            # index of the next segment transcribe() will ask for
+        self._cache = {}
+
+    def __getattr__(self, name):
+        return getattr(self._m, name)
+
+    def _compute(self, k0):
+        import torch
+        dp, _ = _tk_crf_fns()
+        m = self._m
+        frames = torch.stack(self._segs[k0:k0 + self._group], dim=0)
+        crf, ctx = m.processFramesBatch(frames)          # stock forward (batch-safe, eval mode)
+        nSym = len(m.targetMIDIPitch)
+        ptr, diag = dp(crf.score, crf.noiseScore)
+        del crf
+        self._cache = {}
+        for g in range(frames.shape[0]):
+            self._cache[k0 + g] = (_TkSegCRF(ptr, diag, g * nSym, nSym), ctx[g:g + 1])
+
+    def processFramesBatch(self, framesBatch):
+        k = self._k
+        self._k += 1
+        if k not in self._cache:
+            self._compute(k)
+        return self._cache.pop(k)
+
+    def transcribeFrames(self, framesBatch, *a, **kw):
+        from transkun.ModelTransformer import TransKun
+        return TransKun.transcribeFrames(self, framesBatch, *a, **kw)
+
+
+def _transkun_segments(model, x):
+    """The exact segment frames TransKun.transcribe() builds (x: [nSample, nCh])."""
+    import math
+    import torch.nn.functional as F
+    from transkun.Util import makeFrame
+    step_s, seg_s = model.segmentHopSizeInSecond, model.segmentSizeInSecond
+    x = x.transpose(-1, -2)
+    pad = seg_s - step_s
+    x = F.pad(x, (math.ceil(pad * model.fs), math.ceil(model.fs * pad)))
+    n = x.shape[-1]
+    stepSize = math.ceil(step_s * model.fs / model.hopSize) * model.hopSize
+    segSize = math.ceil(seg_s * model.fs)
+    segs = []
+    for i in range(0, n, stepSize):
+        sl = x[:, i:min(i + segSize, n)]
+        if sl.shape[-1] < segSize:
+            sl = F.pad(sl, (0, segSize - sl.shape[-1]))
+        segs.append(makeFrame(sl, model.hopSize, model.windowSize))
+    return segs
+
+
+def transkun_transcribe(model, x, group=None):
+    """TransKun.transcribe(x, discardSecondHalf=False) with batched forward/DP."""
+    from transkun.ModelTransformer import TransKun
+    group = TRANSKUN_GROUP if group is None else group
+    if group <= 1:
+        return model.transcribe(x, discardSecondHalf=False)
+    proxy = _TkBatchedProxy(model, _transkun_segments(model, x), group)
+    out = TransKun.transcribe(proxy, x, discardSecondHalf=False)
+    assert proxy._k == len(proxy._segs), (proxy._k, len(proxy._segs))
+    return out
 
 
 def transkun_notes(stem_wav: str, device: str | None = None):
@@ -161,9 +348,8 @@ def transkun_notes(stem_wav: str, device: str | None = None):
         audio = soxr.resample(audio, fs, model.fs)
     if audio.shape[1] == 1:
         audio = np.repeat(audio, 2, axis=1)   # model expects stereo
-    with torch.no_grad():
-        est = model.transcribe(torch.from_numpy(np.ascontiguousarray(audio)).to(device),
-                               discardSecondHalf=False)
+    with torch.inference_mode():
+        est = transkun_transcribe(model, torch.from_numpy(np.ascontiguousarray(audio)).to(device))
     notes, pedal = [], []
     for n in est:
         if n.pitch > 0:
