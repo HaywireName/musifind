@@ -98,10 +98,10 @@ def hr_guitar_notes(stem_wav: str, mode: str = "standard", device: str | None = 
     from piano_transcription_inference import sample_rate
     import io, contextlib
     device = device or default_device()
-    tr = _hr_guitar_model(mode, device)
+    with contextlib.redirect_stdout(io.StringIO()):   # the library prints while loading
+        tr = _hr_guitar_model(mode, device)
     audio, _ = librosa.load(stem_wav, sr=sample_rate, mono=True)
-    with contextlib.redirect_stdout(io.StringIO()):   # the library prints progress
-        out = tr.transcribe(audio, None)
+    out = _transcribe_segments_parallel(tr, audio, device)
     onset = out["output_dict"]["reg_onset_output"]     # (frames, 88), 100 frames/s
     notes = []
     for e in out["est_note_events"]:
@@ -115,6 +115,51 @@ def hr_guitar_notes(stem_wav: str, mode: str = "standard", device: str | None = 
             "params": {"onset_threshold": HR_GUITAR["onset_threshold"][mode]},
             "confidence_meaning": "peak onset regression output at the note's onset (0..1)"}
     return sorted(notes, key=lambda n: (n.onset, n.pitch)), meta
+
+
+def _forward_quiet(model, x, batch_size):
+    """piano_transcription_inference.inference.forward without its progress prints."""
+    import torch
+    dev = next(model.parameters()).device
+    outs: dict = {}
+    model.eval()
+    with torch.no_grad():
+        for i in range(0, len(x), batch_size):
+            o = model(torch.as_tensor(x[i: i + batch_size], dtype=torch.float32, device=dev))
+            for k, v in o.items():
+                outs.setdefault(k, []).append(v.data.cpu().numpy())
+    return {k: np.concatenate(v, axis=0) for k, v in outs.items()}
+
+
+def _transcribe_segments_parallel(tr, audio, device):
+    """Same as tr.transcribe(audio, None), but the 10 s segments are split across worker
+    threads (see parallel.py) and nothing is printed, so no process-wide stdout redirect
+    is needed and several calls can run at once. The library's own enframe/deframe and
+    note post-processing are used unchanged."""
+    from piano_transcription_inference.inference import RegressionPostProcessor
+    from . import parallel
+    x = audio[None, :]
+    n = x.shape[1]
+    pad = int(np.ceil(n / tr.segment_samples)) * tr.segment_samples - n
+    x = np.concatenate((x, np.zeros((1, pad), dtype=x.dtype)), axis=1)
+    segs = tr.enframe(x, tr.segment_samples)
+    w = parallel.workers(device, len(segs))
+    if w <= 1:
+        out = _forward_quiet(tr.model, segs, tr.batch_size)
+    else:
+        def run(idx):
+            o = _forward_quiet(tr.model, segs[idx], tr.batch_size)
+            return [{k: v[j] for k, v in o.items()} for j in range(len(idx))]
+        rows = parallel.map_segments(run, list(range(len(segs))), w)
+        out = {k: np.stack([r[k] for r in rows]) for k in rows[0]}
+    for k in out:
+        out[k] = tr.deframe(out[k])[0:n]
+    pp = RegressionPostProcessor(tr.frames_per_second, classes_num=tr.classes_num,
+                                 onset_threshold=tr.onset_threshold, offset_threshold=tr.offset_threshod,
+                                 frame_threshold=tr.frame_threshold,
+                                 pedal_offset_threshold=tr.pedal_offset_threshold)
+    notes, pedals = pp.output_dict_to_midi_events(out)
+    return {"output_dict": out, "est_note_events": notes, "est_pedal_events": pedals}
 
 
 def default_device():

@@ -102,6 +102,21 @@ after picking.
 Tried and rejected: 8-bit dynamic quantization of the linear
 layers (only 10 to 15% faster on this CPU, piano -0.6 dB).
 
+### Parallel chunks (Dec 15)
+* GPU (NVIDIA CUDA, Apple MPS): several 8 s chunks go through the model in one forward pass.
+  `MUSIFIND_BATCH` = auto (default: from free CUDA memory, ~1.5 GB per chunk, at most 8; 2 on MPS)
+  or a number. A batch that runs out of GPU memory is retried at half the size, and that size is
+  kept. Output matches one-chunk-at-a-time to 87-229 dB (float rounding only). GPU speed-up not yet
+  measured here (no GPU in the cloud box): run `python -m musifind_separation.benchmark SONG --batches 1,2,4,8`.
+* CPU: measured on a 4-vCPU machine, one chunk already keeps every core busy. Batches of 2-4 were
+  10-35% slower per chunk and 2 chunks in parallel threads 40% slower, so the CPU default stays one at a
+  time. `MUSIFIND_SEP_WORKERS=N` runs N chunks in parallel threads for many-core PCs; try
+  `benchmark SONG --workers 1,2,4` first.
+* Guitar transcription (musifind_transcribe/parallel.py): the guitar model's 10 s segments run in
+  parallel worker threads (`MUSIFIND_TRANSCRIBE_WORKERS`, auto = one per core on CPU, 1 on GPU).
+  92 s song on 4 vCPUs: 31 s -> 24 s, identical notes. It no longer redirects process-wide stdout,
+  so several guitar ranges can be transcribed at once.
+
 ## Measurements
 
 The test set has 8 synthetic songs with known parts. Five come from `eval/make_mixes.py` (GeneralUser GS SoundFont): acoustic, electric, no-piano, no-guitar and no-drums. Three are the shared set in `/mnt/project-files/musifind/testdata` (FluidR3: pop, rock and waltz). Every test ran end to end from a 320 kbps MP3. Synthesized instruments are cleaner than real recordings, so treat these numbers as an optimistic upper bound. Raw results are in `eval/results_*.json`.
