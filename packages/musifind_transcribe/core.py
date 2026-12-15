@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Optional
 
 import numpy as np
@@ -101,9 +102,11 @@ def _progress(cb, frac, msg):
             pass
 
 
-def _stem_rms_db(path):
-    y, _ = sf.read(path, dtype="float32", always_2d=True)
+def _stem_rms_db(path, return_audio=False):
+    y, sr = sf.read(path, dtype="float32", always_2d=True)
     rms = float(np.sqrt(np.mean(y ** 2))) if y.size else 0.0
+    if return_audio:   # hand the decoded stem on, so the cross-stem CQT doesn't decode it again
+        return 20 * np.log10(rms + 1e-12), y.shape[0], (y, sr)
     return 20 * np.log10(rms + 1e-12), y.shape[0]
 
 
@@ -131,13 +134,23 @@ def _attribution_filter(events, dom: _Dominance, mode, removed, is_drum=False):
     return kept
 
 
-def _drum_hits_missing_from_stem(stem_events, mix_wav, mode, window=0.05):
+# lower snare/tom thresholds than the stem pass: a quiet snare under a ride reads
+# ~0.06-0.27 on the mix vs <=0.07 on non-snare hits (waltz test song)
+MIX_CONTEXT_THRESHOLDS = [0.22, 0.10, 0.20, 0.22, 0.30]
+
+
+def _mix_drum_events(mix_wav, mode):
+    return drums_mod.adtof_drums(mix_wav, mode, thresholds=list(MIX_CONTEXT_THRESHOLDS))[0]
+
+
+def _drum_hits_missing_from_stem(stem_events, mix_wav, mode, window=0.05, mix_events=None):
     """Context check only: run the drum model on the full mix and count hits of each
     component that the isolated-stem transcription does not have. These are never
-    added to the score (the mix is not the isolated drums); they only produce a warning."""
-    # lower snare/tom thresholds than the stem pass: a quiet snare under a ride reads
-    # ~0.06-0.27 on the mix vs <=0.07 on non-snare hits (waltz test song)
-    mix_events, _ = drums_mod.adtof_drums(mix_wav, mode, thresholds=[0.22, 0.10, 0.20, 0.22, 0.30])
+    added to the score (the mix is not the isolated drums); they only produce a warning.
+    mix_events: the mix pass's events when already computed (transcribe() runs it
+    concurrently with the stem pass)."""
+    if mix_events is None:
+        mix_events = _mix_drum_events(mix_wav, mode)
     have = defaultdict(list)
     for e in stem_events:
         have[e.component].append(e.onset)
@@ -173,26 +186,46 @@ CROSS_MARGIN_DB = 10.0  # tuned on simulated -11 dB leakage; keeps clean-stem F1
 CROSS_WEAK_DB = 6.0
 
 
+CROSS_SR, CROSS_HOP, CROSS_FMIN_MIDI = 22050, 256, 24
+
+
+def _cross_stem_others(other_stems, instrument):
+    return {k: v for k, v in (other_stems or {}).items()
+            if k in PITCHED_SOURCES and k != instrument and v and os.path.exists(v)}
+
+
+def _cqt_db(path, audio=None):
+    """Pitch-bin CQT (dB) used by the cross-stem check. audio: an already decoded
+    (samples x channels float32, sample rate) pair from sf.read of the same file;
+    gives exactly what librosa.load(path, sr=22050, mono=True) would."""
+    import librosa
+    sr = CROSS_SR
+    if audio is None:
+        y, _ = librosa.load(path, sr=sr, mono=True)
+    else:
+        y2, sr_native = audio
+        # same steps as librosa.load: (channels, samples) -> to_mono -> soxr_hq resample
+        y = librosa.to_mono(y2[:, 0] if y2.shape[1] == 1 else y2.T)
+        y = librosa.resample(y, orig_sr=sr_native, target_sr=sr, res_type="soxr_hq")
+    C = np.abs(librosa.cqt(y, sr=sr, hop_length=CROSS_HOP, fmin=librosa.midi_to_hz(CROSS_FMIN_MIDI),
+                           n_bins=84, bins_per_octave=12))
+    return librosa.amplitude_to_db(C, ref=1.0)
+
+
 def _cross_stem_filter(notes, stem, other_stems, instrument, removed,
-                       margin_db=None, weak_db=None):
+                       margin_db=None, weak_db=None, cqt=None):
     """Per-pitch leakage check: mark a note uncertain when another separated stem is much louder
     *at that pitch* around the note's onset AND the note is weak compared with this
     stem's typical note level. The second condition keeps real doubled notes (both
-    instruments playing the same pitch), which are loud in both stems."""
+    instruments playing the same pitch), which are loud in both stems.
+    cqt: optional callable path -> _cqt_db(path) (transcribe() passes precomputed ones)."""
     margin_db = CROSS_MARGIN_DB if margin_db is None else margin_db
     weak_db = CROSS_WEAK_DB if weak_db is None else weak_db
-    import librosa
-    others = {k: v for k, v in (other_stems or {}).items()
-              if k in PITCHED_SOURCES and k != instrument and v and os.path.exists(v)}
+    others = _cross_stem_others(other_stems, instrument)
     if not notes or not others:
         return notes, []
-    sr, hop, fmin_midi = 22050, 256, 24
-
-    def cqt_db(path):
-        y, _ = librosa.load(path, sr=sr, mono=True)
-        C = np.abs(librosa.cqt(y, sr=sr, hop_length=hop, fmin=librosa.midi_to_hz(fmin_midi),
-                               n_bins=84, bins_per_octave=12))
-        return librosa.amplitude_to_db(C, ref=1.0)
+    sr, hop, fmin_midi = CROSS_SR, CROSS_HOP, CROSS_FMIN_MIDI
+    cqt_db = cqt or _cqt_db
     mine = cqt_db(stem)
     theirs = {k: cqt_db(v) for k, v in others.items()}
     kept, checked = [], sorted(others)
@@ -300,10 +333,62 @@ DRUM_NAMES = {"kick": "Bass Drum", "snare": "Snare", "tom_high": "High Tom", "to
               "cymbal": "Cymbal (crash/ride)", "ride": "Ride Cymbal", "unknown": "Unclassified hit"}
 
 
+# --------------------------------------------------------------------------- concurrency
+def _workers():
+    """Side-task threads per transcribe() call (beat tracking, cross-stem CQTs, the drum
+    mix check). They run beside the model on the calling thread; numpy, librosa and
+    torch release the GIL. MUSIFIND_TRANSCRIBE_WORKERS=0 runs everything in sequence."""
+    try:
+        return max(0, int(os.environ.get("MUSIFIND_TRANSCRIBE_WORKERS", "2")))
+    except ValueError:
+        return 2
+
+
+class _Now:
+    """Stand-in for a future when side tasks are switched off: runs the call on result()."""
+
+    def __init__(self, fn, *args):
+        self.fn, self.args = fn, args
+
+    def result(self):
+        return self.fn(*self.args)
+
+
+class _SideTasks:
+    def __init__(self, n):
+        self.pool = ThreadPoolExecutor(max_workers=n, thread_name_prefix="musifind-transcribe") if n else None
+
+    def submit(self, fn, *args):
+        return self.pool.submit(fn, *args) if self.pool else _Now(fn, *args)
+
+    def close(self):
+        if self.pool:
+            # an early TranscriptionError leaves side results unused: don't wait for them
+            self.pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _beats_and_features(beat_src):
+    """track_beats then beat_features on the same audio. A beat_features error is
+    returned (not raised) so transcribe() can record it exactly as before."""
+    beats, tempo, duration, binfo = rhythm.track_beats(beat_src)
+    try:
+        return beats, tempo, duration, binfo, rhythm.beat_features(beat_src, beats), None
+    except Exception as ex:  # pragma: no cover - recorded as downbeat_error
+        return beats, tempo, duration, binfo, None, ex
+
+
 # --------------------------------------------------------------------------- main entry
 def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
                progress: Optional[Callable[[float, str], None]] = None,
                mode: str = "standard", out_dir: Optional[str] = None) -> dict:
+    side = _SideTasks(_workers())
+    try:
+        return _transcribe(instrument, isolation, mix_wav, progress, mode, out_dir, side)
+    finally:
+        side.close()
+
+
+def _transcribe(instrument, isolation, mix_wav, progress, mode, out_dir, side) -> dict:
     instrument = instrument.lower()
     if instrument not in INSTRUMENTS:
         raise ValueError(f"instrument must be one of {INSTRUMENTS}")
@@ -332,7 +417,7 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
               "isolation_warnings": list(_get(isolation, "warnings", []) or [])}
 
     _progress(progress, 0.02, "Checking isolated track")
-    db, n_samples = _stem_rms_db(stem)
+    db, n_samples, stem_audio = _stem_rms_db(stem, return_audio=True)
     if n_samples == 0 or db < -60:
         raise TranscriptionError(
             f"The isolated {instrument} track is nearly silent. The {instrument} may not be in "
@@ -350,13 +435,29 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     result = {"instrument": instrument, "mode": mode, "is_simulated": False, "source": source}
     pedal = []
 
+    # Work that doesn't depend on the model's notes starts now and runs beside it.
+    has_mix = bool(mix_wav and os.path.exists(mix_wav))
+    beat_src = mix_wav if has_mix else stem
+    beat_fut = side.submit(_beats_and_features, beat_src)
+    cqt_futs = {}
+    if instrument != "drums":
+        others = _cross_stem_others(_get(isolation, "other_stems"), instrument)
+        if others:
+            cqt_futs[stem] = side.submit(_cqt_db, stem, stem_audio)
+            for v in others.values():
+                if v not in cqt_futs:
+                    cqt_futs[v] = side.submit(_cqt_db, v)
+    del stem_audio
+
     # ---------------------------------------------------------------- 1. detect events
     _progress(progress, 0.08, "Transcribing musical information")
     if instrument == "drums":
         if drums_mod.adtof_available():
+            mix_fut = side.submit(_mix_drum_events, mix_wav, mode) if has_mix else None
             events, meta = drums_mod.adtof_drums(stem, mode)
-            if mix_wav and os.path.exists(mix_wav):
-                missing = _drum_hits_missing_from_stem(events, mix_wav, mode)
+            if mix_fut is not None:
+                missing = _drum_hits_missing_from_stem(events, mix_wav, mode,
+                                                       mix_events=mix_fut.result())
                 result["missing_drum_hits_in_mix"] = missing
                 if sum(missing.values()) >= 3:
                     parts = ", ".join(f"{v} {k}" for k, v in sorted(missing.items()) if v)
@@ -393,7 +494,9 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
         if instrument == "guitar":
             kept = _drop_harmonic_ghosts(kept, removed)
         kept, checked = _cross_stem_filter(kept, stem, _get(isolation, "other_stems"),
-                                           instrument, removed)
+                                           instrument, removed,
+                                           cqt=lambda p: (cqt_futs[p] if p in cqt_futs
+                                                          else side.submit(_cqt_db, p)).result())
         source["cross_stem_checked_against"] = checked
         notes = _attribution_filter(kept, dom, mode, removed)
         if instrument == "piano" and not dom.available() and meta["model"].startswith("Transkun"):
@@ -416,8 +519,7 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
 
     # ---------------------------------------------------------------- 2. rhythm
     _progress(progress, 0.55, "Finding tempo and bar lines")
-    beat_src = mix_wav if (mix_wav and os.path.exists(mix_wav)) else stem
-    beats, tempo, duration, binfo = rhythm.track_beats(beat_src)
+    beats, tempo, duration, binfo, scores_bg, scores_err = beat_fut.result()
     binfo["used_for"] = "timing grid only (no notes are taken from this audio)"
     if "fallback" in binfo:
         warnings.append("No steady beat was found, so a fixed 120 BPM grid was used; rhythms may be off.")
@@ -427,7 +529,9 @@ def transcribe(instrument: str, isolation, mix_wav: Optional[str] = None,
     # is best for this; it is only used for *where bar lines go*, never for notes.
     bpb, phase, margin, meter_margin, scores = 4, 0, 0.0, 0.0, None
     try:
-        scores = rhythm.beat_features(beat_src, beats)
+        if scores_err is not None:
+            raise scores_err
+        scores = scores_bg
         bpb, phase, margin, meter_margin = rhythm.choose_meter_and_phase(scores)
     except Exception as ex:  # pragma: no cover - fall back to event accents
         binfo["downbeat_error"] = str(ex)
@@ -614,3 +718,48 @@ def _drums_score(events, tempo, stem, removed, warnings, bpb):
                    for e in events]
     return {"musicxml": xml, "musicxml_tab": None, "notation_report": rep, "notes": [],
             "drum_events": drum_events, "pedal": [], "key": None}
+
+
+# --------------------------------------------------------------------------- warm start
+def preload(device: Optional[str] = None, warm_up: bool = True) -> dict:
+    """Load the transcription models once (the backend calls this when its worker starts)
+    so the first job doesn't pay for model loading. Each model is cached by the same
+    lru_cache key the engines use, so transcribe() reuses it. warm_up also runs the beat
+    tracker and CQT once on a few seconds of synthetic audio, which compiles librosa's
+    numba kernels. Safe to call more than once; failures are reported, not raised."""
+    import time
+    device = device or engines.default_device()
+    done = {}
+
+    def step(name, fn):
+        t = time.time()
+        try:
+            fn()
+            done[name] = round(time.time() - t, 2)
+        except Exception as ex:  # noqa: BLE001 - a failed preload only means a lazy load later
+            done[name] = f"failed: {ex}"
+
+    if engines.hr_guitar_available():
+        # positional args: must match hr_guitar_notes' call so the lru_cache entry is reused
+        step("guitar", lambda: engines._hr_guitar_model("standard", device))
+    if engines.transkun_available():
+        step("piano", lambda: engines._transkun_model(device))
+    if drums_mod.adtof_available():
+        step("drums", lambda: drums_mod._adtof_model(device))
+    if warm_up:
+        step("warm_up", lambda: _warm_up_dsp())
+    return done
+
+
+def _warm_up_dsp():
+    import tempfile
+    import pretty_midi  # noqa: F401 - imported lazily by _write_midi
+    sr = 22050
+    t = np.arange(int(sr * 6)) / sr
+    y = 0.1 * np.sin(2 * np.pi * 220 * t)
+    y[(np.arange(len(y)) % (sr // 2)) < 200] += 0.8      # clicks at 120 BPM
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "warm.wav")
+        sf.write(path, y.astype(np.float32), sr)
+        _beats_and_features(path)
+        _cqt_db(path)
