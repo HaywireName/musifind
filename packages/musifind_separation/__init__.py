@@ -28,6 +28,11 @@ def preload():
     roformer.preload()
     get_model("htdemucs_6s")
     get_model("htdemucs_ft", 0)
+    try:  # guitar backup (small); optional, isolate() falls back to htdemucs_6s without it
+        from . import guitar_roformer
+        guitar_roformer.preload()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def compute_info() -> dict:

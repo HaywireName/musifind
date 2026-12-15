@@ -35,6 +35,7 @@ NORMALIZATION_PEAK = 0.9  # audio-separator's default normalization_threshold
 
 _sep = None
 _lock = threading.Lock()
+log = logging.getLogger("musifind_separation")
 _tls = threading.local()
 
 
@@ -65,18 +66,14 @@ def _get_separator():
             from audio_separator.separator import Separator
             Path(MODEL_DIR).mkdir(parents=True, exist_ok=True)
             from . import device as D
-            prec = D.precision()
-            dev = D.device()
-            s = Separator(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_format="WAV",
-                          normalization_threshold=NORMALIZATION_PEAK,
-                          use_autocast=prec == "autocast", use_native_fp16=prec == "fp16",
-                          use_torch_compile=D.torch_compile())
-            if dev == "cpu" and s.torch_device.type != "cpu":
-                # MUSIFIND_DEVICE=cpu: audio-separator picks the GPU on its own; honour the override.
-                import torch
-                s.torch_device = torch.device("cpu")
-                s.onnx_execution_provider = ["CPUExecutionProvider"]
-            s.load_model(MODEL_FILE)
+            try:
+                s = _build(Separator, D)
+            except (Exception, SystemExit):  # audio-separator calls sys.exit() on some load errors
+                if D.device() != "directml":
+                    raise
+                log.exception("Loading BS-RoFormer SW on DirectML failed; using the CPU")
+                D.force_cpu()
+                s = _build(Separator, D)
             mi = s.model_instance
             if getattr(mi, "is_roformer", False) and len(mi.model_data_cfgdict.training.instruments) > 1 \
                     and not mi.model_data_cfgdict.training.target_instrument:
@@ -85,6 +82,23 @@ def _get_separator():
             _install_fast_rotary()
             _sep = s
         return _sep
+
+
+def _build(Separator, D):
+    """Create the separator for the current device/precision and load BS-RoFormer SW."""
+    prec = D.precision()
+    dev = D.device()
+    s = Separator(log_level=logging.WARNING, model_file_dir=MODEL_DIR, output_format="WAV",
+                  normalization_threshold=NORMALIZATION_PEAK,
+                  use_autocast=prec == "autocast", use_native_fp16=prec == "fp16",
+                  use_torch_compile=D.torch_compile(), use_directml=dev == "directml")
+    if dev == "cpu" and s.torch_device.type != "cpu":
+        # MUSIFIND_DEVICE=cpu: audio-separator picks the GPU on its own; honour the override.
+        import torch
+        s.torch_device = torch.device("cpu")
+        s.onnx_execution_provider = ["CPUExecutionProvider"]
+    s.load_model(MODEL_FILE)
+    return s
 
 
 # ---------------------------------------------------------------------------------------
@@ -158,6 +172,10 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
     window = torch.tensor(scipy.signal.windows.hamming(chunk), dtype=torch.float32)
     starts = self._roformer_chunk_starts(n, chunk, step)
 
+    try:
+        from audio_separator.separator.architectures.mdxc_separator import _release_dml_memory_if_needed as _release_dml
+    except ImportError:
+        _release_dml = None
     cb = getattr(_tls, "cb", None)
     on_partial = getattr(_tls, "on_partial", None)
     cancel = getattr(_tls, "cancel", None)
@@ -173,6 +191,8 @@ def _streaming_demix(self, mix: np.ndarray, override_model_segment_size: bool | 
             part = x_all[:, s0: s0 + chunk]
             length = part.shape[-1]
             out = self._run_roformer_model(part.to(device)).float().cpu()
+            if _release_dml is not None:
+                _release_dml(device)
             safe = min(length, out.shape[-1], chunk)
             result[..., s0: s0 + safe] += out[..., :safe] * window[:safe]
             counter[s0: s0 + safe] += window[:safe]
@@ -207,13 +227,31 @@ def separate(x: np.ndarray, sr: int, progress: Callable[[float], None] | None = 
             return {k.lower(): (v / gain).astype(np.float32) for k, v in snap(n_final).items()}
         on_partial(n_final, get)
 
-    with _lock:  # one inference at a time per process; the model is large
-        _tls.cb, _tls.on_partial, _tls.cancel = progress, (partial if on_partial else None), cancel
-        _tls.overlap = overlap
-        try:
-            out = sep.separate_numpy(np.ascontiguousarray(x.T), sr)
-        finally:
-            _tls.cb = _tls.on_partial = _tls.cancel = _tls.overlap = None
+    from . import device as D
+
+    def run(sep):
+        with _lock:  # one inference at a time per process; the model is large
+            _tls.cb, _tls.on_partial, _tls.cancel = progress, (partial if on_partial else None), cancel
+            _tls.overlap = overlap
+            try:
+                return sep.separate_numpy(np.ascontiguousarray(x.T), sr)
+            finally:
+                _tls.cb = _tls.on_partial = _tls.cancel = _tls.overlap = None
+
+    try:
+        out = run(sep)
+    except Cancelled:
+        raise
+    except Exception:
+        if D.device() != "directml":
+            raise
+        # Experimental DirectML failed (unsupported op, out of GPU memory): use the CPU from now on.
+        log.exception("BS-RoFormer SW failed on DirectML; switching separation to the CPU")
+        D.force_cpu()
+        reset()
+        if progress:
+            progress(0.0)
+        out = run(_get_separator())
     stems = {}
     n = x.shape[1]
     for k, v in out.items():

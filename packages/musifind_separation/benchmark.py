@@ -19,6 +19,8 @@ settings do not cost accuracy.
 Each setting is timed after one warm-up pass (model loading and CUDA kernel selection are
 excluded, as they happen once per server start). Peak GPU memory is reported too.
 Options: --precisions fp32,autocast,fp16  --compile (also try torch.compile)  --no-demucs
+  --compare-cpu  also time BS-RoFormer SW on the CPU (useful with DirectML, to see whether the
+                 GPU actually helps and gives the same result)
 """
 from __future__ import annotations
 
@@ -51,6 +53,7 @@ def _sync():
     import torch
     if D.device() == "cuda":
         torch.cuda.synchronize()
+    # DirectML: separate() copies results back to the CPU, which waits for the GPU anyway.
     elif D.device() == "mps":
         torch.mps.synchronize()
 
@@ -101,7 +104,8 @@ def _time(fn, x):
     return out, time.perf_counter() - t
 
 
-def run(songs: list[Path], seconds: float | None, precisions: list[str], compile_: bool, demucs: bool) -> dict:
+def run(songs: list[Path], seconds: float | None, precisions: list[str], compile_: bool, demucs: bool,
+        compare_cpu: bool = False) -> dict:
     from . import roformer
     from .separate import get_model, run_demucs
 
@@ -141,6 +145,22 @@ def run(songs: list[Path], seconds: float | None, precisions: list[str], compile
             if refs:
                 msg += f"  SDR {r['sdr_vs_truth_db']}"
             print(msg, flush=True)
+        if compare_cpu and D.device() != "cpu":
+            D.force_cpu()
+            os.environ["MUSIFIND_PRECISION"] = "fp32"
+            roformer.reset()
+            stems, t = _time(lambda a: roformer.separate(a, A.TARGET_SR), x)
+            r = {"model": "roformer_sw", "precision": "fp32", "device": "cpu", "time_s": round(t, 2),
+                 "rtf": round(t / dur, 3)}
+            if baseline is not None:
+                r["agreement_with_gpu_fp32_db"] = {k: _sdr(baseline[k], stems[k]) for k in INSTR}
+            if refs:
+                r["sdr_vs_truth_db"] = {k: _sdr(refs[k], stems[k]) for k in refs}
+            row["runs"].append(r)
+            print(f"  roformer on CPU fp32      {t:7.1f} s  ({t / dur:.3f}x real time)"
+                  + (f"  agreement vs GPU dB {r['agreement_with_gpu_fp32_db']}" if baseline is not None else ""), flush=True)
+            D._forced_cpu = False
+            D.device.cache_clear()
         roformer.reset()
         if demucs:
             model = get_model("htdemucs_6s")
@@ -182,6 +202,7 @@ def main(argv=None) -> int:
     ap.add_argument("--precisions", default=None, help="comma list of fp32,autocast,fp16 (default: all on GPU, fp32 on CPU)")
     ap.add_argument("--compile", action="store_true", help="also time torch.compile (Linux; slow first run)")
     ap.add_argument("--no-demucs", action="store_true")
+    ap.add_argument("--compare-cpu", action="store_true", help="also time BS-RoFormer SW on the CPU")
     ap.add_argument("--out", type=Path, default=None, help="write the JSON report here")
     a = ap.parse_args(argv)
     if a.check:
@@ -191,11 +212,11 @@ def main(argv=None) -> int:
     if a.precisions:
         precs = [p.strip() for p in a.precisions.split(",") if p.strip()]
     else:
-        precs = ["fp32"] if D.device() == "cpu" else ["fp32", "autocast", "fp16"]
+        precs = ["fp32"] if D.device() in ("cpu", "directml") else ["fp32", "autocast", "fp16"]
     if "fp32" in precs:  # the reference must run first
         precs.remove("fp32")
         precs.insert(0, "fp32")
-    rep = run(a.songs, a.seconds or None, precs, a.compile, not a.no_demucs)
+    rep = run(a.songs, a.seconds or None, precs, a.compile, not a.no_demucs, a.compare_cpu)
     text = json.dumps(rep, indent=2)
     if a.out:
         a.out.write_text(text)

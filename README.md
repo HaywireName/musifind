@@ -23,8 +23,9 @@ musifind/             (this repository)
 * ~8 GB RAM. A GPU is optional; everything runs on CPU (slower).
 * Network access on first run to download model weights: BS-RoFormer SW (~700 MB, GitHub
   releases, stored in `$MUSIFIND_MODEL_DIR`) and Demucs htdemucs_6s/htdemucs_ft (~80 MB each,
-  `dl.fbaipublicfiles.com`). The guitar (Basic Pitch) and piano (Transkun) weights ship inside
-  their pip packages.
+  `dl.fbaipublicfiles.com`). Guitar uses a high-resolution guitar model (~100 MB, and a ~45 MB
+  guitar isolation backup, both from Hugging Face). The Basic Pitch fallback and the piano
+  (Transkun) weights ship inside their pip packages.
 * Speed on a 4-core CPU: separation runs at about 4.7x real time (a 3-minute song takes about
   11 minutes). A CUDA GPU is used automatically if present.
 
@@ -55,7 +56,8 @@ do all of the setup and start-up steps below for you.
    It finds an NVIDIA GPU automatically (`nvidia-smi`) and then installs the CUDA build of
    PyTorch **before** anything else, so the GPU is actually used. With a supported AMD Radeon
    (RX 7000 / 9000 series, Windows 11) it installs AMD's ROCm build of PyTorch instead; update
-   the AMD Adrenalin driver to 26.2.2 or newer first. Near the end it prints
+   the AMD Adrenalin driver to 26.2.2 or newer first. Older Radeons such as the RX 6600 XT get
+   the experimental DirectML mode, which falls back to the CPU by itself if it fails. Near the end it prints
    `OK: separation will run on ...` when the GPU will be used. Force a mode with `-Gpu`, `-Amd` or `-Cpu`.
 4. Start MusiFind:
    ```powershell
