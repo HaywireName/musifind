@@ -19,11 +19,15 @@ log = logging.getLogger(__name__)
 
 # Basic Pitch settings. "sensitive" catches quieter notes at the cost of more false positives.
 BP_PARAMS = {
+    # Guitar thresholds were re-tuned on real recordings (GuitarSet, 16 tracks not used for
+    # anything else): onset 0.6 / frame 0.4 / no melodia trick raised mean note F1 from
+    # 0.75 to 0.79 (solo lines 0.75 -> 0.85, strummed comping 0.75 -> 0.74), mostly by
+    # cutting extra notes. "sensitive" keeps the old, higher-recall settings.
     "guitar": {
-        "standard": dict(onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=80,
-                         minimum_frequency=75.0, maximum_frequency=1400.0),
-        "sensitive": dict(onset_threshold=0.4, frame_threshold=0.25, minimum_note_length=58,
-                          minimum_frequency=75.0, maximum_frequency=1400.0),
+        "standard": dict(onset_threshold=0.6, frame_threshold=0.4, minimum_note_length=80,
+                         minimum_frequency=75.0, maximum_frequency=1400.0, melodia_trick=False),
+        "sensitive": dict(onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=80,
+                          minimum_frequency=75.0, maximum_frequency=1400.0, melodia_trick=True),
     },
     "piano": {
         "standard": dict(onset_threshold=0.5, frame_threshold=0.3, minimum_note_length=80,
@@ -43,9 +47,9 @@ def _bp_model():
 
 def basic_pitch_notes(stem_wav: str, instrument: str, mode: str = "standard"):
     from basic_pitch.inference import predict
-    p = BP_PARAMS[instrument][mode]
-    _, _, note_events = predict(stem_wav, _bp_model(), multiple_pitch_bends=False,
-                                melodia_trick=True, **p)
+    p = dict(BP_PARAMS[instrument][mode])
+    p.setdefault("melodia_trick", True)
+    _, _, note_events = predict(stem_wav, _bp_model(), multiple_pitch_bends=False, **p)
     notes = []
     for start, end, pitch, amplitude, _bends in note_events:
         amp = float(amplitude)

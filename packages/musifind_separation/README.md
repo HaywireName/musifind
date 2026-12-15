@@ -52,7 +52,12 @@ res.presence_refined  # presence of all 3 instruments from the full separation (
 | `fast` | htdemucs_6s | htdemucs_ft drums specialist | ~0.4x real time |
 | `high` | alias of `standard` | | |
 
-**Backup model.** BS-RoFormer sometimes puts a guitar (one test case was a clean electric) into its "other" stem. When the guitar or piano stem comes out nearly empty while "other" is loud, the module runs htdemucs_6s as a second opinion. It uses that result only if the 6s stem is substantial and matches what RoFormer put in "other". The result is then marked `low_confidence`, with a warning. Without the backup this case scored 0.3 dB; with it, 11.8 dB.
+**Backup model.** BS-RoFormer sometimes puts a guitar (one test case was a clean electric) into its "other" stem. It is treated as misfiled when the guitar or piano stem comes out nearly empty (under -20 dB of the mix) while "other" is loud (over -12 dB).
+
+- Guitar: the dedicated guitar model (`guitar_roformer.py`, becruily Mel-Band RoFormer guitar, ~45 MB from Hugging Face) runs on the "other" stem. Its guitar is used only if it is at least -12 dB of the mix and within 6 dB of the whole "other" stem, so organ, strings or pads in "other" are not mistaken for guitar. On the rock test song this scored 15.1 dB, with piano bleed at -31.7 dB. The htdemucs_6s backup it replaces scored 11.6 dB, with piano bleed at -13.9 dB. If the guitar model cannot load or finds nothing, htdemucs_6s is tried as before. Measurements are in `../eval_guitar/README.md`.
+- Piano: htdemucs_6s as a second opinion. Its result is used only if the 6s stem is substantial and matches what RoFormer put in "other".
+
+Either way, the result is marked `low_confidence`, with a warning.
 
 ## Measurements
 
@@ -94,4 +99,4 @@ It is a heuristic, not a calibrated probability, and the thresholds were only sa
 - The pop test song is the weak case. Piano under a strummed acoustic guitar scored 4.6 dB, with guitar leakage at -11 dB. It was flagged only by the "piano is quiet" warning, not as a mix-up.
 - The upload-time `analyze_presence` uses htdemucs_6s, so guitar and piano are capped at `medium` confidence. Once a separation has run, `presence_refined` / `analyze_presence` returns the BS-RoFormer-based estimate, which was correct on every test.
 - Quiet drum hits under louder pitched parts get lost. In the waltz test song, the snare (velocity 55, always together with a ride hit) is about 7 to 8 dB quieter than the guitar at those moments. Only about 20% of it lands in the drums stem: roughly 60% goes into the guitar stem and 15% into the piano stem. htdemucs_ft and htdemucs_6s behave the same way. Moving percussive parts from the guitar and piano stems back into drums made drums worse on every song (by up to 7 dB), so it is not used. No blind quality metric tested here catches this reliably. The suggested guard is a context cross-check in drum transcription: run the drum transcriber on the original mix as well, and flag (never add) hits it finds that the drum stem lacks.
-- Licensing: the BS-RoFormer SW weights are community-trained, by jarredou, and distributed through audio-separator's model list without a clear license. Check this before any commercial use. Demucs is MIT.
+- Licensing: the BS-RoFormer SW weights are community-trained, by jarredou, and distributed through audio-separator's model list without a clear license. The becruily guitar backup weights on Hugging Face also have no license file. Check both before any commercial use. Demucs is MIT.
